@@ -137,6 +137,8 @@ interview:
 study:
   max-topics-per-program: 10
   questions-per-topic: 10
+  # Số dòng GET /study/skill-options trả về (spec §7.10: tối đa 8, 3 dòng đầu recommended).
+  skill-options-limit: 8
   auto-generate-on-cv-upload: true
   question-language: en
   # Question set bank (spec 2026-11-24 §8). Phase 3 đọc sets-per-subtopic; các khoá còn lại

@@ -5,9 +5,11 @@ import com.aiinterview.platform.model.dto.request.GenerateProgramRequest;
 import com.aiinterview.platform.model.dto.request.SubmitStudyAnswerRequest;
 import com.aiinterview.platform.model.dto.response.AnswerEvaluationResponse;
 import com.aiinterview.platform.model.dto.response.QuestionResponse;
+import com.aiinterview.platform.model.dto.response.SkillOptionResponse;
 import com.aiinterview.platform.model.dto.response.StudyProgramResponse;
 import com.aiinterview.platform.model.dto.response.TopicResponse;
 import com.aiinterview.platform.model.entity.User;
+import com.aiinterview.platform.service.interview.SkillOptionService;
 import com.aiinterview.platform.service.interview.StudyProgramService;
 import com.aiinterview.platform.service.auth.UserService;
 import jakarta.validation.Valid;
@@ -28,9 +30,17 @@ import java.util.List;
 public class StudyProgramController {
 
     private final StudyProgramService studyProgramService;
+    private final SkillOptionService skillOptionService;
     private final UserService userService;
 
-    /** POST /api/v1/study/generate — tạo chương trình ôn tập dựa trên CV */
+    /** GET /api/v1/study/skill-options — skill từ CV để user chọn level trước khi sinh program (§7.10) */
+    @GetMapping("/skill-options")
+    public ResponseEntity<ApiResponse<List<SkillOptionResponse>>> getSkillOptions(Authentication authentication) {
+        User user = currentUser(authentication);
+        return ResponseEntity.ok(ApiResponse.success(skillOptionService.getSkillOptions(user.getId())));
+    }
+
+    /** POST /api/v1/study/generate — tạo chương trình ôn tập theo skill user đã chọn */
     @PostMapping("/generate")
     public ResponseEntity<ApiResponse<StudyProgramResponse>> generateProgram(
             @Valid @RequestBody GenerateProgramRequest request,
