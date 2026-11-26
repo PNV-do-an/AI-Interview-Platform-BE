@@ -26,6 +26,7 @@ import com.aiinterview.platform.model.repository.StudyProgramRepository;
 import com.aiinterview.platform.model.repository.StudyTopicRepository;
 import com.aiinterview.platform.model.repository.UserCvRepository;
 import com.aiinterview.platform.service.interview.AIQuestionService;
+import com.aiinterview.platform.service.interview.AcquireResult;
 import com.aiinterview.platform.service.document.CvService;
 import com.aiinterview.platform.service.interview.QuestionPoolService;
 import com.aiinterview.platform.service.interview.StudyProgramService;
@@ -117,12 +118,12 @@ public class StudyProgramServiceImpl implements StudyProgramService {
                     .build();
             topic = topicRepository.save(topic);
 
-            List<Question> questions = questionPoolService.acquire(
+            AcquireResult acquired = questionPoolService.acquire(
                     position, topicPlan.skillTag(), topicPlan.difficulty(),
                     QuestionType.ESSAY, questionLanguage, perTopic, user.getId());
 
             int count = 0;
-            for (Question q : questions) {
+            for (Question q : acquired.questions()) {
                 q.setTopic(topic);
                 questionRepository.save(q);
                 count++;

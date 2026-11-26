@@ -115,23 +115,27 @@ model/dto/SetGenerationContext.java   (record nội bộ: skillKey, skillName, d
 ```
 service/interview/QuestionSetRotationService.java
 service/interview/impl/QuestionSetRotationServiceImpl.java
-service/interview/AcquireResult.java        (questions, requested, served, setId)
+service/interview/AcquireResult.java        (questions, requested, served, setId nguồn chính)
 ```
 
 ### File sửa
 
 | File | Thay đổi |
 |---|---|
+| `repository/QuestionRepository.java` | thêm query chọn câu trong cell: `set_id IS NOT NULL`, `review_status <> REJECTED`, loại `pool_question_id` đã có trong `study_answer` của user, order theo `set_id, archetype, id` |
 | `service/interview/QuestionPoolService.java` | `acquire(...)` trả `AcquireResult` |
 | `service/interview/impl/QuestionPoolServiceImpl.java` | bỏ nhánh `computeGenerationCount`/`persistPoolRows`/`markUsed` cũ; gọi rotation → miss thì `QuestionSetService.generate` ngoài TX → ghi set + câu + usage |
 | `model/specification/QuestionSpecifications.java` | giữ nguyên file, nhưng `cell(...)` không còn dùng trong `acquire` (dùng cho query khác nếu cần) |
 
-Rotation 4 tầng theo §7.3, query JPQL `LEFT JOIN user_set_usage` với `CASE` 3 nhánh. Ghi usage: `available_at = NULL`, `last_used_at = now`.
+Chọn câu là **hybrid theo §7.3**: bộ ưu tiên = chưa nhận → `available_at` cũ nhất → `times_used` ASC → `id` ASC
+(`LEFT JOIN user_set_usage`, `CASE` 2 nhánh); lấy đủ câu từ bộ đầu, thiếu thì bù bộ kế tiếp *trước khi*
+nghĩ tới việc sinh bộ mới, để `served == requested` kể cả khi bộ có câu REJECTED. Ghi usage:
+`available_at = NULL`, `last_used_at = now`.
 
 ### Verify
 
-- `QuestionSetRotationTest` (mới): tầng 1 → 2 → 3 → 4 đúng thứ tự; `setCountHiệuDụng` bỏ set bị REJECTED toàn bộ.
-- `QuestionPoolServiceImplTest` (viết lại): trả nguyên bộ, `served < requested` khi thiếu câu.
+- `QuestionSetRotationTest` (mới): ưu tiên bộ chưa nhận → bộ `available_at` cũ nhất; bộ thiếu câu → bù từ bộ kế tiếp (`served == requested`, câu lấy từ 2 bộ); câu user đã trả lời bị loại; `setCountHiệuDụng` bỏ set bị REJECTED toàn bộ.
+- `QuestionPoolServiceImplTest` (viết lại): hết câu cả cell → sinh bộ mới rồi cấp; đạt trần → `served < requested`.
 
 ---
 

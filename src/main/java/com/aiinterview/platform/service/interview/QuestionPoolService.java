@@ -1,18 +1,19 @@
 package com.aiinterview.platform.service.interview;
 
-import com.aiinterview.platform.model.entity.Question;
 import com.aiinterview.platform.model.enums.DifficultyLevel;
 import com.aiinterview.platform.model.enums.QuestionType;
-
-import java.util.List;
 
 public interface QuestionPoolService {
 
     /**
      * Lay toi da {@code needed} cau hoi cho mot cell (skill + do kho + loai + ngon ngu).
-     * Uu tien cau hoi co san trong DB, chi goi AI cho phan con thieu.
-     * Cac cau hoi tra ve la entity moi (chua co id) de gan vao topic.
+     *
+     * <p>Cau co san trong cell duoc cap truoc (uu tien mot bo, bu tu bo khac khi thieu);
+     * chi sinh bo moi khi cell con cho va van thieu cau (spec 2026-11-24 §7.2, §7.3).
+     * Cau tra ve la ban copy chua co id, {@code poolQuestionId} tro ve cau goc.</p>
+     *
+     * @param position chi de giu chu ky cho interview — bo cau hoi khong gan position (D14)
      */
-    List<Question> acquire(String position, String skillTag, DifficultyLevel difficulty,
-                           QuestionType type, String language, int needed, Long userId);
+    AcquireResult acquire(String position, String skillTag, DifficultyLevel difficulty,
+                          QuestionType type, String language, int needed, Long userId);
 }

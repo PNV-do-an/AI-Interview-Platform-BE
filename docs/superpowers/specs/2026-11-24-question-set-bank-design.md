@@ -35,8 +35,8 @@ Giới hạn đã biết và chấp nhận: **không thể chặn 100% trùng ng
 | D6 | Review **hậu kiểm**: admin duyệt hoặc `REJECTED` sau | `REJECTED` = ngừng cấp, không xoá |
 | D7 | Sinh set **đồng bộ** trong request | chấp nhận 3–10s ở lần đầu/skill |
 | D8 | Hạn mức lượt dùng = tính năng riêng, **ngoài phạm vi spec này** | không đặt cap ở đây |
-| D9 | `acquire` cấp **nguyên bộ**, không trộn câu giữa các bộ | giữ mạch liên kết |
-| D10 | Rotation **3 tầng + cooldown** thay vì loại trừ vĩnh viễn | mặc định 4 ngày |
+| D9 | Ưu tiên cấp đủ câu từ **một bộ**; chỉ bù từ bộ khác cùng cell khi bộ đó thiếu câu | giữ mạch liên kết nhưng không trả thiếu câu |
+| D10 | Cấp **câu** trong cell (hybrid: ưu tiên 1 bộ, bù bộ khác), cooldown chỉ để sắp ưu tiên bộ | mặc định 4 ngày |
 | D11 | Cooldown **thích ứng theo điểm** đánh giá của user | điểm thấp → làm lại sớm; điểm cao → giãn ra |
 | D12 | User **chủ động làm lại** bộ bất kỳ, bỏ qua cooldown | chức năng riêng của user, không cần admin |
 | D13 | Admin **thêm câu thủ công** vào bộ | bù khi bộ thiếu câu do `REJECTED` |
@@ -153,7 +153,7 @@ Tự sinh theo `"<Level> <Skill> <n>"` với `n` = số set hiện có của cel
 
 Lý do dùng cột thay vì tính trong query: nhiều mốc khác nhau cho từng bộ thì không thể viết bằng một `INTERVAL` chung trong JPQL.
 
-Đây là nguồn dữ liệu của rotation. `question_set` là tài sản dùng chung (không có `user_id`), nên quan hệ "user này đã dùng bộ nào, lúc nào" phải nằm ở bảng riêng.
+Đây là nguồn dữ liệu để sắp thứ tự ưu tiên bộ khi cấp câu. `question_set` là tài sản dùng chung (không có `user_id`), nên quan hệ "user này đã nhận bộ nào, lúc nào" phải nằm ở bảng riêng.
 
 ### 4.8 Bảng mới `skill_subtopic`
 
@@ -379,34 +379,42 @@ Bên trong `acquire`:
 
 Thứ tự mới (không tạo set rỗng, nên **không cần bù trừ**):
 
-1. TX ngắn: rotation (§7.3). Có set → đọc câu, cập nhật usage, xong. **Không gọi AI.**
-2. Chưa có set → **không ghi gì** → gọi AI ngoài TX. AI lỗi ⇒ DB sạch, không cần rollback gì.
+1. TX ngắn: chọn câu trong cell (§7.3). Đủ `needed` → cập nhật usage, xong. **Không gọi AI.**
+2. Thiếu câu → **không ghi gì** → gọi AI ngoài TX để sinh thêm một bộ (§7.3.1). AI lỗi ⇒ DB sạch, không cần rollback gì.
 3. TX ngắn: tạo `question_set` + `question` + `study_topic` + bản copy trong **một** lần ghi → rollback vẫn nguyên vẹn như hiện tại.
+4. Đua nhau ở bước 3 (unique `content_key`) → bắt `DataIntegrityViolationException` rồi chạy lại bước 1 để dùng bộ của request thắng.
 
 Cài đặt: `TransactionTemplate` cho bước 1 và 3; bước 2 nằm ngoài mọi transaction.
 
 **Race (2 user cùng cell, cùng lúc chưa có set):** cả hai gọi AI → 2 set. `UNIQUE (skill_key, content_key)` làm request sau fail ở bước 3 → bắt `DataIntegrityViolationException`, chạy lại rotation để dùng set của request thắng. Hệ quả: tốn 1 lần AI dư, dữ liệu vẫn đúng.
 
-### 7.3 Chọn bộ (rotation)
+### 7.3 Chọn câu trong cell (hybrid)
 
-**Vì sao cần subquery:** `question_set` là tài sản **dùng chung**, không có cột `user_id`. Quan hệ "user này đã dùng bộ nào" không nằm trên bộ mà nằm ở bảng `user_set_usage`. Nên phải: lấy danh sách bộ của user từ bảng đó → **loại trừ** khỏi tập bộ của cell.
+**Đơn vị sinh là bộ, đơn vị cấp là câu.** Bộ giữ vai trò lô sinh: 1 call AI, 1 theme, 1 quota, một chỗ để admin `REJECTED`. Nhưng user nhận **câu**, không nhận "suất" của bộ — nếu bộ bị `REJECTED` 2 câu thì lấy 2 câu từ bộ khác cùng cell để vẫn đủ `needed`, thay vì trả thiếu.
 
-- `qs.id NOT IN (subquery)` = "bộ nào không nằm trong danh sách bộ user đã dùng".
-- Subquery đọc `user_set_usage` và lọc `user_id = ?` — trả lời "bộ nào là của user này".
-- Với cách cố định ban đầu, `st.set_id IS NOT NULL` là bắt buộc: nếu subquery trả về `NULL`, `NOT IN` sẽ trả **rỗng toàn bộ** (bẫy kinh điển của SQL). Nay subquery đọc `user_set_usage` (cột NOT NULL) nên bẫy này không còn, nhưng vẫn phải nhớ khi sửa query.
+Lý do `question_set` không có cột `user_id`: quan hệ "user này đã nhận bộ nào" nằm ở `user_set_usage`. Nay user được cấp lẻ câu, nên phép loại trừ chuyển xuống mức câu (`study_answer.pool_question_id`), còn `user_set_usage` chỉ dùng để **sắp thứ tự ưu tiên bộ**.
 
-**Loại trừ vĩnh viễn là sai nghiệp vụ** — user phải làm lại được. Nhưng **sinh mới trước khi cấp lại**:
+Thứ tự chọn câu trong cell:
 
-| Tầng | Điều kiện | Hành động |
+| Bước | Điều kiện | Hành động |
 |---|---|---|
-| 1 | có set user chưa từng dùng | cấp (0 chi phí AI) |
-| 2 | hết set, `setCountHiệuDụng < trần` | **sinh bộ mới** (§7.3.1) |
-| 3 | hết set, đạt trần, có set `available_at <= now` | cấp bộ `available_at` cũ nhất |
-| 4 | hết set, đạt trần, tất cả còn cooldown | cấp bộ `available_at` sớm nhất |
+| 1 | cell có bộ user chưa từng nhận | lấy câu của **một** bộ đó trước (giữ theme + mạch tăng dần) |
+| 2 | bộ đó thiếu câu | bù từ bộ kế tiếp: `available_at` cũ nhất → `times_used` ASC → `id` ASC |
+| 3 | vẫn thiếu và `setCountHiệuDụng < trần` | sinh bộ mới (§7.3.1) rồi lấy tiếp |
+| 4 | vẫn thiếu (đã đạt trần) | trả `served < requested`, admin bù bằng §7.4 |
+
+Lọc áp dụng cho **mọi** bước:
+
+- `q.set_id IS NOT NULL` — bỏ bản copy đã giao cho topic (`set_id = NULL`).
+- `q.review_status <> 'REJECTED'`.
+- `q.id NOT IN (SELECT sa.pool_question_id FROM study_answer sa WHERE sa.user_id = :userId)` — câu user đã làm rồi thì không cấp lại. Đây là bộ lọc thay cho cooldown cấp bộ: cấp lẻ câu thì "bộ đã dùng" không còn là đơn vị có nghĩa.
+
+`user_set_usage` vẫn ghi mỗi lần cấp (`use_count`, `last_used_at`, `available_at = NULL`) để phục vụ bước 1–2 và tính cooldown khi topic hoàn thành (§4.7); nó không còn là điều kiện duy nhất để cấp câu.
 
 Set bị `REJECTED` toàn bộ **không tính** vào `setCountHiệuDụng` — tránh cảnh cell "đầy" nhưng không cấp được câu.
 
 ```sql
+-- Bộ ưu tiên: chưa dùng → available_at cũ nhất → ít dùng nhất
 SELECT qs.id
 FROM question_set qs
 LEFT JOIN user_set_usage u ON u.set_id = qs.id AND u.user_id = :userId
@@ -415,18 +423,13 @@ WHERE qs.skill_key = :skillKey
   AND qs.question_type = :type
   AND qs.language = :language
 ORDER BY
-  CASE WHEN u.id IS NULL THEN 0
-       WHEN u.available_at IS NOT NULL AND u.available_at <= :now THEN 1
-       ELSE 2 END,
+  CASE WHEN u.id IS NULL THEN 0 ELSE 1 END,
   COALESCE(u.available_at, '1970-01-01') ASC,
   qs.times_used ASC,
   qs.id ASC
-LIMIT 1
 ```
 
-Cài đặt bằng JPQL/Criteria trong repository, không dùng native query.
-
-Query trên chỉ chạy cho tầng 1, 3, 4 — tầng 2 được quyết định **trước** khi query (§7.3.1).
+Câu của bộ lấy theo `archetype, id` (giữ thứ tự dạng câu trong bộ) và áp đủ 3 bộ lọc ở trên. Cài đặt bằng JPQL/Criteria trong repository, không dùng native query.
 
 ### 7.3.1 Sinh bộ mới — chọn subtopic
 
@@ -639,7 +642,7 @@ Unit test offline (harness hiện tại, không cần Docker/MySQL), **phải đ
 |---|---|
 | `QuestionContentKeyTest` | bỏ stopword, giữ phủ định, synonym, đảo trật tự token ra cùng key |
 | `QuestionSetServiceImplTest` | tạo set, quota lệch, archetype lạ, set_name unique |
-| `QuestionSetRotationTest` | 3 tầng ưu tiên, `available_at` tới hạn → cấp lại, hết bộ → tạo mới |
+| `QuestionSetRotationTest` | ưu tiên bộ chưa dùng → `available_at` cũ nhất; bộ thiếu câu → bù từ bộ kế tiếp để `served == requested`; hết câu → sinh bộ mới |
 | `SetCooldownTest` | điểm TB < 6 → 1 ngày; 6–8 → 4 ngày; ≥ 8 → 14 ngày; chưa trả lời → 4 ngày |
 | `AdminAddQuestionTest` | thêm câu vào bộ, `review_status = APPROVED`, trùng `content_key` → 409 |
 | `UserRedoSelfServiceTest` | redo bỏ qua cooldown, `available_at` = now |
@@ -648,7 +651,7 @@ Unit test offline (harness hiện tại, không cần Docker/MySQL), **phải đ
 | `AnswerGradingFlowTest` | MCQ không gọi AI; ESSAY gọi AI ngoài TX; `ai_evaluation` được ghi |
 | `ProgramSummaryTest` | số liệu bySkill/byArchetype đúng; cache stale khi có answer mới |
 | `SkillSelectionFlowTest` | `skill-options` dedupe + cap 8; `generate` từ chối `skills` rỗng, gộp skill trùng giữ level cao |
-| `QuestionPoolServiceImplTest` (sửa) | `acquire` trả nguyên bộ; set thiếu câu → `served < requested` |
+| `QuestionPoolServiceImplTest` (sửa) | câu đã trả lời bị loại; cell hết câu → `served < requested` |
 | `StudyProgramServiceImplTest` (mới) | ghi `study_topic.set_id`, bản copy có `content_key = NULL` |
 
 ## 11. Rủi ro đã chấp nhận
@@ -692,15 +695,15 @@ Repo đã có `model/entity/PositionRequiredSkill.java` với `position_id`, `sk
 input: positionId, difficulty, totalQuestions (vd 25), language
 1. position_skill → danh sách (skill_key, weight), lọc difficulty_floor <= difficulty
 2. phân bổ: N_i = round(total * w_i / sum(w)); làm tròn dư dồn về skill weight cao nhất
-3. mỗi skill: chọn 1 set bằng rotation §7.3 với scope = INTERVIEW, cùng cell
-            → không đủ set thì tạo mới (đồng bộ như §7.2)
-4. trong set: chọn N_i câu theo archetype quota, ưu tiên câu chưa dùng cho user
+3. mỗi skill: `selectQuestions(cell, N_i, userId)` — **cùng hàm với study** (§7.3), thêm điều kiện scope = INTERVIEW
+            → thiếu câu thì sinh bộ mới (đồng bộ như §7.2)
+4. câu chọn theo archetype quota, ưu tiên bộ user chưa nhận; câu đã làm thì bị lọc
 5. ghi interview_session_question(session_id, question_id)
 ```
 
-Thiếu bộ cho một skill → hạ `N_i` và bù sang skill kế tiếp; vẫn thiếu → giảm `totalQuestions` và trả `requested`/`served` như study.
+Thiếu câu cho một skill → hạ `N_i` và bù sang skill kế tiếp; vẫn thiếu → giảm `totalQuestions` và trả `requested`/`served` như study.
 
-Rotation của interview dùng chung `user_set_usage` — không cần bảng riêng.
+Study và interview khác nhau ở **nguồn chọn cell** (user chọn skill từ CV vs. suy ra từ JD), không khác ở tầng lấy câu — nhờ vậy chỉ có một hàm chọn câu phải kiểm thử.
 
 ### 12.4 Phase 1 phải làm sẵn để phase 2 không phải migrate
 
@@ -800,16 +803,22 @@ Câu chưa trả lời vẫn xuất hiện với `userAnswer = null`, `score = n
 
 ```
 input : question, expectedAnswer, explanation, userAnswer, language
-output: { score 0-10, is_correct, feedback, model_answer, strengths[], improvements[] }
+output: { criteria[{name, score, max_score, comment}], score 0-10, is_correct,
+          feedback, model_answer, strengths[], improvements[] }
 ```
 
 | Quy tắc | Chi tiết |
 |---|---|
-| Thang điểm | 0–3 sai bản chất \| 4–6 thiếu ý chính \| 7–8 đủ ý \| 9–10 đủ + ví dụ/so sánh |
-| `feedback` | 2–4 câu, chỉ nêu đúng/sai và thiếu gì; không khen chung chung |
+| Rubric | 4 tiêu chí cố định, tổng 10: `core_definition` 3, `answers_the_question` 3, `key_points_covered` 2, `depth` 2 |
+| `expectedAnswer` | đóng vai **mẫu tham chiếu**, không phải đáp án duy nhất: câu đúng nhưng khác chữ vẫn được điểm |
+| `score` | server cộng lại từ `criteria`; chỉ dùng `score` AI trả khi thiếu breakdown |
+| `is_correct` | suy từ `score >= 6` khi có breakdown (trùng `score-low-threshold`) để cờ không mâu thuẫn với điểm |
+| `feedback` | 2–4 câu, nêu tiêu chí nào chưa đạt và thiếu gì; không khen chung chung |
 | `model_answer` | tách khỏi `feedback` để FE hiển thị riêng |
 | Ngôn ngữ | theo ngôn ngữ câu hỏi |
-| Bắt buộc | hiện `buildEvaluationPrompt` **không** truyền `questionExplanation` → phải bổ sung |
+
+`questionExplanation` là input bắt buộc — trước đây `buildEvaluationPrompt` bỏ qua nên AI chỉ có
+mẫu đáp án mà không biết vì sao mẫu đó đúng.
 
 ### 13.5 Prompt hợp đồng — đánh giá tổng
 

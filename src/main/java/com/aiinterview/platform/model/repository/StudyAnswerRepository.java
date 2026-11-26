@@ -19,6 +19,12 @@ public interface StudyAnswerRepository extends JpaRepository<StudyAnswer, Long> 
 
     boolean existsByUserIdAndPoolQuestionId(Long userId, Long poolQuestionId);
 
+    // Câu gốc trong bank mà user đã từng làm — đầu vào của bộ lọc "đã làm thì không cấp lại"
+    // khi chọn câu trong cell (spec §7.3).
+    @Query("select distinct sa.poolQuestionId from StudyAnswer sa "
+            + "where sa.user.id = :userId and sa.poolQuestionId is not null")
+    List<Long> findAnsweredPoolQuestionIds(@Param("userId") Long userId);
+
     // Toàn bộ câu trả lời của một topic, sắp theo thời điểm nộp — dùng cho study log.
     List<StudyAnswer> findByTopicIdOrderBySubmittedAtAsc(Long topicId);
 
