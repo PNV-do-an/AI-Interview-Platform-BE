@@ -17,9 +17,6 @@ public class SkillOptionResponse {
 
     private String skillKey;
 
-    /** 0–100, suy từ proficiency + số năm trong CV; chỉ để FE sắp thứ tự, không gọi AI. */
-    private Integer matchScore;
-
     /** 3 dòng đầu danh sách là gợi ý mặc định. */
     private Boolean recommended;
 

@@ -1,6 +1,8 @@
 package com.aiinterview.platform.service.interview.impl;
 
 import com.aiinterview.platform.common.exception.AIServiceException;
+import com.aiinterview.platform.model.dto.AiProgramSummary;
+import com.aiinterview.platform.model.dto.ProgramAnswerSample;
 import com.aiinterview.platform.model.dto.SetGeneration;
 import com.aiinterview.platform.model.dto.SetGenerationContext;
 import com.aiinterview.platform.model.dto.response.AnswerEvaluationResponse;
@@ -21,6 +23,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @Service
@@ -144,6 +147,19 @@ public class AIQuestionServiceImpl implements AIQuestionService {
         String prompt = buildEvaluationPrompt(questionText, expectedAnswer, questionExplanation, userAnswer);
         JsonNode node = openAiClient.chatJsonEval(prompt);
         return mapEvaluation(node, expectedAnswer, questionExplanation);
+    }
+
+    @Override
+    public AiProgramSummary evaluateProgramProgress(List<ProgramAnswerSample> samples) {
+        if (samples == null || samples.isEmpty()) {
+            throw new AIServiceException("Chưa có câu trả lời nào để đánh giá");
+        }
+        JsonNode node = openAiClient.chatJsonEval(buildProgramSummaryPrompt(samples));
+        return new AiProgramSummary(
+                textOrDefault(node.path("level").asText(null), "INTERMEDIATE"),
+                stringList(node.path("strengths")),
+                stringList(node.path("gaps")),
+                parseNextSteps(node.path("next_steps")));
     }
 
     @Override
@@ -520,5 +536,71 @@ public class AIQuestionServiceImpl implements AIQuestionService {
                 .replace("{{expected}}", expectedAnswer == null ? "" : expectedAnswer)
                 .replace("{{explanation}}", questionExplanation == null ? "" : questionExplanation)
                 .replace("{{answer}}", userAnswer == null ? "" : userAnswer);
+    }
+
+    /**
+     * Prompt nhận xét tổng (spec §13.5): chỉ đưa các dòng đã trả lời, buộc AI bám dữ liệu
+     * thay vì suy diễn nội dung user chưa học.
+     */
+    private String buildProgramSummaryPrompt(List<ProgramAnswerSample> samples) {
+        StringBuilder answered = new StringBuilder();
+        for (ProgramAnswerSample sample : samples) {
+            answered.append("- skill=").append(textOrDefault(sample.skillName(), "unknown"))
+                    .append("; subtopic=").append(textOrDefault(sample.subtopicKey(), ""))
+                    .append("; archetype=").append(sample.archetype() == null ? "UNKNOWN" : sample.archetype())
+                    .append("; score=")
+                    .append(sample.score() == null ? "NA" : String.format(Locale.ROOT, "%.1f", sample.score()))
+                    .append('\n');
+        }
+        return """
+                Write a short progress review for a study program using ONLY the answered questions below.
+
+                Answered questions (skill; subtopic; archetype; score 0-10):
+                {{answers}}
+
+                Rules:
+                - Use only these rows. Never mention a skill or subtopic that is not listed.
+                - level: infer from the average score and how many archetypes are covered
+                  (BEGINNER / INTERMEDIATE / ADVANCED).
+                - strengths: 2-4 specific points supported by the high scores.
+                - gaps: 2-4 points, each naming the skill and the subtopic where the score is low or missing.
+                - next_steps: 1-3 items, each {skill, subtopic, reason}; use a listed subtopic key,
+                  or an empty string when no subtopic applies.
+                - Same language as the skill/subtopic data (English unless the data is Vietnamese).
+
+                Return a JSON object with exactly these fields:
+                {
+                  "level": "INTERMEDIATE",
+                  "strengths": ["..."],
+                  "gaps": ["..."],
+                  "next_steps": [
+                    {"skill": "docker", "subtopic": "volumes", "reason": "..."}
+                  ]
+                }
+
+                STRICT: Only return this JSON object. No markdown, no extra text.
+                """
+                .replace("{{answers}}", answered.toString().trim());
+    }
+
+    private List<AiProgramSummary.NextStep> parseNextSteps(JsonNode node) {
+        List<AiProgramSummary.NextStep> steps = new ArrayList<>();
+        if (!node.isArray()) {
+            return steps;
+        }
+        for (JsonNode item : node) {
+            String skill = textOrDefault(item.path("skill").asText(null), null);
+            if (skill == null) {
+                continue;
+            }
+            steps.add(new AiProgramSummary.NextStep(skill,
+                    textOrDefault(item.path("subtopic").asText(null), null),
+                    textOrDefault(item.path("reason").asText(null), null)));
+        }
+        return steps;
+    }
+
+    private String textOrDefault(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value.trim();
     }
 }

@@ -23,6 +23,7 @@ import com.aiinterview.platform.model.repository.UserCvRepository;
 import com.aiinterview.platform.service.document.CvService;
 import com.aiinterview.platform.service.interview.AIQuestionService;
 import com.aiinterview.platform.service.interview.AcquireResult;
+import com.aiinterview.platform.service.interview.ProgramSummaryService;
 import com.aiinterview.platform.service.interview.QuestionPoolService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -87,7 +88,8 @@ class StudyProgramServiceImplTest {
 
         service = new StudyProgramServiceImpl(userCvRepository, programRepository, topicRepository,
                 questionRepository, questionSetRepository, studyAnswerRepository, cvService,
-                aiQuestionService, questionPoolService, new ObjectMapper(), transactionTemplate());
+                aiQuestionService, questionPoolService, mock(ProgramSummaryService.class), new ObjectMapper(),
+                transactionTemplate());
         setField(service, "questionsPerTopic", 10);
         setField(service, "questionLanguage", "en");
 

@@ -156,7 +156,7 @@ service/interview/SkillOptionService.java + impl/SkillOptionServiceImpl.java
 model/dto/response/SkillOptionResponse.java
 ```
 
-`skill-options`: đọc `UserSkill` của CV mới nhất → dedupe `SkillKeys.normalize(skillName)` → sort `yearsExperience`/`proficiencyLevel` desc → cap 8 → 3 đầu `recommended = true` → map `suggestedDifficulty` từ `ProficiencyLevel`. Không có CV → mảng rỗng.
+`skill-options`: đọc `UserSkill` của CV mới nhất → dedupe `SkillKeys.normalize(skillName)` (giữ proficiency cao hơn) → sort theo tên A-Z → cap 8 → 3 đầu `recommended = true` → map `suggestedDifficulty` từ `ProficiencyLevel`. Không trả score phù hợp (proficiency/số năm không đủ tin cậy). Không có CV → mảng rỗng.
 
 ### Verify
 

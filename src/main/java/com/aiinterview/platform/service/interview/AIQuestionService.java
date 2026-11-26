@@ -1,5 +1,7 @@
 package com.aiinterview.platform.service.interview;
 
+import com.aiinterview.platform.model.dto.AiProgramSummary;
+import com.aiinterview.platform.model.dto.ProgramAnswerSample;
 import com.aiinterview.platform.model.dto.SetGeneration;
 import com.aiinterview.platform.model.dto.SetGenerationContext;
 import com.aiinterview.platform.model.dto.response.AnswerEvaluationResponse;
@@ -24,6 +26,12 @@ public interface AIQuestionService {
 
     AnswerEvaluationResponse evaluateAnswer(String questionText, String expectedAnswer,
                                             String questionExplanation, String userAnswer);
+
+    /**
+     * Nhận xét tổng cho một program theo dữ liệu đã trả lời (spec 2026-11-24 §13.5).
+     * Chỉ nhận mẫu câu có thật trong {@code study_answer} — không gửi nội dung user chưa học.
+     */
+    AiProgramSummary evaluateProgramProgress(List<ProgramAnswerSample> samples);
 
     String buildCacheKey(String position, String skill, DifficultyLevel difficulty, String questionText);
 }

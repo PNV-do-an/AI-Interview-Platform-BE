@@ -4,9 +4,12 @@ import com.aiinterview.platform.common.response.ApiResponse;
 import com.aiinterview.platform.model.dto.request.GenerateProgramRequest;
 import com.aiinterview.platform.model.dto.request.SubmitStudyAnswerRequest;
 import com.aiinterview.platform.model.dto.response.AnswerEvaluationResponse;
+import com.aiinterview.platform.model.dto.response.ProgramSummaryResponse;
 import com.aiinterview.platform.model.dto.response.QuestionResponse;
 import com.aiinterview.platform.model.dto.response.SkillOptionResponse;
+import com.aiinterview.platform.model.dto.response.StudyHistoryItemResponse;
 import com.aiinterview.platform.model.dto.response.StudyProgramResponse;
+import com.aiinterview.platform.model.dto.response.StudyTopicAnswersResponse;
 import com.aiinterview.platform.model.dto.response.TopicResponse;
 import com.aiinterview.platform.model.entity.User;
 import com.aiinterview.platform.service.interview.SkillOptionService;
@@ -97,6 +100,38 @@ public class StudyProgramController {
         User user = currentUser(authentication);
         return ResponseEntity.ok(ApiResponse.success("Đã đánh giá câu trả lời",
                 studyProgramService.submitStudyAnswer(user.getId(), topicId, request)));
+    }
+
+    /** GET /api/v1/study/history — lịch sử ôn tập, mỗi program một dòng (spec §13.3) */
+    @GetMapping("/history")
+    public ResponseEntity<ApiResponse<Page<StudyHistoryItemResponse>>> getHistory(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
+            Authentication authentication) {
+        User user = currentUser(authentication);
+        int safeSize = Math.max(1, Math.min(size, 50));
+        return ResponseEntity.ok(ApiResponse.success(
+                studyProgramService.getHistory(user.getId(), PageRequest.of(Math.max(0, page), safeSize))));
+    }
+
+    /** GET /api/v1/study/programs/{id}/summary — số liệu + nhận xét tổng (cache theo ai_summary_at) */
+    @GetMapping("/programs/{id}/summary")
+    public ResponseEntity<ApiResponse<ProgramSummaryResponse>> getSummary(
+            @PathVariable Long id,
+            Authentication authentication) {
+        User user = currentUser(authentication);
+        return ResponseEntity.ok(ApiResponse.success(studyProgramService.getSummary(user.getId(), id)));
+    }
+
+    /** GET /api/v1/study/programs/{id}/answers — study log nhóm theo topic, lọc được theo topicId */
+    @GetMapping("/programs/{id}/answers")
+    public ResponseEntity<ApiResponse<List<StudyTopicAnswersResponse>>> getProgramAnswers(
+            @PathVariable Long id,
+            @RequestParam(required = false) Long topicId,
+            Authentication authentication) {
+        User user = currentUser(authentication);
+        return ResponseEntity.ok(ApiResponse.success(
+                studyProgramService.getProgramAnswers(user.getId(), id, topicId)));
     }
 
     private User currentUser(Authentication authentication) {

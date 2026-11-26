@@ -7,6 +7,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -27,6 +29,18 @@ public interface StudyAnswerRepository extends JpaRepository<StudyAnswer, Long> 
 
     // Toàn bộ câu trả lời của một topic, sắp theo thời điểm nộp — dùng cho study log.
     List<StudyAnswer> findByTopicIdOrderBySubmittedAtAsc(Long topicId);
+
+    // Gộp nhiều topic trong một lượt — study log trả cả program nên không query từng topic.
+    List<StudyAnswer> findByTopicIdInOrderBySubmittedAtAsc(Collection<Long> topicIds);
+
+    // Số liệu của cả trang history trong 1 query: answered + điểm trung bình theo program.
+    @Query("select sa.topic.program.id as programId, count(sa) as answeredCount, avg(sa.score) as averageScore "
+            + "from StudyAnswer sa where sa.topic.program.id in :programIds group by sa.topic.program.id")
+    List<ProgramScoreProjection> aggregateByProgramIds(@Param("programIds") Collection<Long> programIds);
+
+    // Mốc trả lời mới nhất của program — vế phải của điều kiện stale cache (§13.6).
+    @Query("select max(sa.submittedAt) from StudyAnswer sa where sa.topic.program.id = :programId")
+    LocalDateTime findLatestSubmittedAt(@Param("programId") Long programId);
 
     // Điểm trung bình của topic: độ phân giải của log và đầu vào của cooldown.
     @Query("select avg(sa.score) from StudyAnswer sa where sa.topic.id = :topicId")
@@ -64,5 +78,13 @@ public interface StudyAnswerRepository extends JpaRepository<StudyAnswer, Long> 
         Double getAverageScore();
 
         Long getAnsweredCount();
+    }
+
+    interface ProgramScoreProjection {
+        Long getProgramId();
+
+        Long getAnsweredCount();
+
+        Double getAverageScore();
     }
 }

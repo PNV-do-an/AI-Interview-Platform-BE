@@ -565,15 +565,16 @@ Bước 1 — lấy lựa chọn từ CV:
 ```
 GET /api/v1/study/skill-options
 → đọc CV mới nhất của user, trích skill qua SkillMatcher/SkillKeys
-→ dedupe bằng SkillKeys.normalize, sort theo matchScore desc
+→ dedupe bằng SkillKeys.normalize (giữ proficiency cao hơn), sort theo tên A-Z
 → trả tối đa 8 dòng, 3 dòng đầu `recommended = true`
 ```
 
 ```json
-[ { "skillName": "Docker", "skillKey": "docker", "matchScore": 82,
+[ { "skillName": "Docker", "skillKey": "docker",
     "recommended": true, "suggestedDifficulty": "BEGINNER" } ]
 ```
 
+- Không trả score "phù hợp": proficiency/số năm trong CV không đủ tin cậy để chấm điểm.
 - `suggestedDifficulty` suy từ `ProficiencyLevel` trong CV; **user sửa được**.
 - Chưa có CV → trả mảng rỗng (FE cho user nhập skill tay); không gọi AI.
 

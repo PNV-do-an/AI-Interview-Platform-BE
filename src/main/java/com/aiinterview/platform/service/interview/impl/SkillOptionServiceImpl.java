@@ -51,7 +51,7 @@ public class SkillOptionServiceImpl implements SkillOptionService {
             return List.of();
         }
 
-        // Cùng skillKey sau normalize (VD "NodeJS" / "Node.js") chỉ giữ dòng điểm cao nhất.
+        // Cùng skillKey sau normalize (VD "NodeJS" / "Node.js") chỉ giữ dòng proficiency cao hơn.
         Map<String, UserSkill> byKey = new LinkedHashMap<>();
         for (UserSkill skill : userSkillRepository.findByCvId(cv.getId())) {
             if (skill.getSkillName() == null) {
@@ -62,13 +62,14 @@ public class SkillOptionServiceImpl implements SkillOptionService {
                 continue;
             }
             byKey.merge(key, skill, (current, candidate) ->
-                    matchScore(candidate) > matchScore(current) ? candidate : current);
+                    proficiencyRank(candidate) > proficiencyRank(current) ? candidate : current);
         }
 
+        // Không tự chế điểm "phù hợp": proficiency/số năm trong CV không đủ tin cậy để chấm điểm,
+        // nên chỉ dùng để prefill difficulty và sắp xếp theo tên cho ổn định giữa các lần gọi.
         List<Map.Entry<String, UserSkill>> ordered = new ArrayList<>(byKey.entrySet());
-        ordered.sort(Comparator
-                .comparingInt((Map.Entry<String, UserSkill> entry) -> matchScore(entry.getValue())).reversed()
-                .thenComparing(entry -> entry.getValue().getSkillName(), String.CASE_INSENSITIVE_ORDER));
+        ordered.sort(Comparator.comparing(entry -> entry.getValue().getSkillName().trim(),
+                String.CASE_INSENSITIVE_ORDER));
 
         int limit = Math.max(1, optionLimit);
         List<SkillOptionResponse> options = new ArrayList<>();
@@ -80,7 +81,6 @@ public class SkillOptionServiceImpl implements SkillOptionService {
             options.add(SkillOptionResponse.builder()
                     .skillName(skill.getSkillName().trim())
                     .skillKey(entry.getKey())
-                    .matchScore(matchScore(skill))
                     .recommended(options.size() < RECOMMENDED_LIMIT)
                     .suggestedDifficulty(toDifficulty(skill.getProficiencyLevel()))
                     .build());
@@ -89,20 +89,9 @@ public class SkillOptionServiceImpl implements SkillOptionService {
         return options;
     }
 
-    /**
-     * Điểm gợi ý 0–100 từ dữ liệu CV (không gọi AI): nền theo proficiency, cộng tối đa 16 điểm
-     * theo số năm kinh nghiệm nên proficiency luôn quyết định thứ tự chính.
-     */
-    private int matchScore(UserSkill skill) {
-        int base = switch (skill.getProficiencyLevel() == null
-                ? ProficiencyLevel.INTERMEDIATE : skill.getProficiencyLevel()) {
-            case BEGINNER -> 40;
-            case INTERMEDIATE -> 60;
-            case ADVANCED -> 80;
-            case EXPERT -> 92;
-        };
-        int years = skill.getYearsExperience() == null ? 0 : Math.max(0, Math.min(skill.getYearsExperience(), 8));
-        return Math.min(100, base + years * 2);
+    /** Chỉ để gộp dòng trùng: proficiency cao hơn thắng, dòng chưa xác định level xếp cuối. */
+    private int proficiencyRank(UserSkill skill) {
+        return skill.getProficiencyLevel() == null ? -1 : skill.getProficiencyLevel().ordinal();
     }
 
     private DifficultyLevel toDifficulty(ProficiencyLevel proficiency) {

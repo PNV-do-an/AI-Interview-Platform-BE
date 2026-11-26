@@ -22,7 +22,8 @@ import static org.mockito.Mockito.when;
 
 /**
  * Bước 1 của luồng study (spec 2026-11-24 §7.10): danh sách skill gợi ý lấy từ CV,
- * cap 8 dòng, 3 dòng đầu {@code recommended = true}, dedupe theo {@code SkillKeys.normalize}.
+ * cap 8 dòng, 3 dòng đầu {@code recommended = true}, dedupe theo {@code SkillKeys.normalize},
+ * sort theo tên (không tự chế điểm phù hợp).
  *
  * <p>Mỗi test chia 3 khối comment: <b>Arrange</b> → <b>Act</b> → <b>Assert</b>.</p>
  */
@@ -64,16 +65,17 @@ class SkillSelectionFlowTest {
         // Act
         List<SkillOptionResponse> options = service.getSkillOptions(USER_ID);
 
-        // Assert: đúng 8 dòng, 3 dòng đầu recommended, sort theo điểm giảm dần
+        // Assert: đúng 8 dòng, 3 dòng đầu recommended, sort theo tên A-Z
         assertThat(options).hasSize(8);
         assertThat(options.subList(0, 3)).allSatisfy(option -> assertThat(option.getRecommended()).isTrue());
         assertThat(options.subList(3, 8)).allSatisfy(option -> assertThat(option.getRecommended()).isFalse());
-        assertThat(options).isSortedAccordingTo(
-                (first, second) -> Integer.compare(second.getMatchScore(), first.getMatchScore()));
+        assertThat(options).extracting(SkillOptionResponse::getSkillName)
+                .containsExactly("Skill0", "Skill1", "Skill2", "Skill3",
+                        "Skill4", "Skill5", "Skill6", "Skill7");
     }
 
     @Test
-    void dedupesSkillsByNormalizedKeyAndKeepsTheHighestScore() {
+    void dedupesSkillsByNormalizedKeyAndKeepsTheHigherProficiency() {
         // Arrange: hai dòng cùng skill sau normalize, level khác nhau
         givenCvWithSkills(List.of(
                 skill("Docker", ProficiencyLevel.INTERMEDIATE, 1),
@@ -82,12 +84,11 @@ class SkillSelectionFlowTest {
         // Act
         List<SkillOptionResponse> options = service.getSkillOptions(USER_ID);
 
-        // Assert: còn 1 dòng, điểm và độ khó lấy từ dòng mạnh hơn
+        // Assert: còn 1 dòng, độ khó lấy từ dòng mạnh hơn
         assertThat(options).hasSize(1);
         SkillOptionResponse option = options.get(0);
         assertThat(option.getSkillKey()).isEqualTo("docker");
         assertThat(option.getSkillName()).isEqualTo("docker");
-        assertThat(option.getMatchScore()).isGreaterThan(60);
         assertThat(option.getSuggestedDifficulty()).isEqualTo(DifficultyLevel.ADVANCED);
         assertThat(option.getRecommended()).isTrue();
     }
