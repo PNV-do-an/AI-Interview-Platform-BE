@@ -26,7 +26,7 @@ import java.util.Map;
  *
  * <p>Không gọi AI và không đọc {@code question_set}: chỉ đọc {@code user_skill} của CV.
  * Khóa chuẩn hóa dùng {@link SkillKeys#normalize(String)} — PHẢI trùng hàm
- * {@code QuestionPoolService.acquire} dùng, nếu lệch thì cell sẽ không khớp.</p>
+ * {@code QuestionBankService.acquire} dùng, nếu lệch thì cell sẽ không khớp.</p>
  */
 @Service
 @RequiredArgsConstructor

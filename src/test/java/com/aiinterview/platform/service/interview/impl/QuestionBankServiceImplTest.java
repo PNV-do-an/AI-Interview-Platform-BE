@@ -37,7 +37,7 @@ import static org.mockito.Mockito.when;
  *
  * <p>Mỗi test chia 3 khối comment: <b>Arrange</b> → <b>Act</b> → <b>Assert</b>.</p>
  */
-class QuestionPoolServiceImplTest {
+class QuestionBankServiceImplTest {
 
     private static final String SKILL = "Docker";
     private static final String SKILL_KEY = "docker";
@@ -49,7 +49,7 @@ class QuestionPoolServiceImplTest {
     private QuestionSetService questionSetService;
     private QuestionSetRotationService rotationService;
     private StudyQuestionSetProperties properties;
-    private QuestionPoolServiceImpl service;
+    private QuestionBankServiceImpl service;
 
     @BeforeEach
     void setUp() {
@@ -66,7 +66,7 @@ class QuestionPoolServiceImplTest {
         properties.setAutoCreate(true);
         properties.setMaxSetsPerCell(8);
 
-        service = new QuestionPoolServiceImpl(questionRepository, questionSetRepository,
+        service = new QuestionBankServiceImpl(questionRepository, questionSetRepository,
                 skillSubtopicRepository, questionSetService, rotationService, properties);
     }
 

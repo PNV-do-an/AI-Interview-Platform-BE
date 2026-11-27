@@ -2,7 +2,7 @@
 
 **Ngày:** 2026-11-24
 **Phạm vi:** study program (interview = phase 2)
-**Thay thế:** cách `QuestionPoolServiceImpl.acquire` đang trộn câu theo cell
+**Thay thế:** cách `QuestionBankServiceImpl.acquire` đang trộn câu theo cell
 
 ---
 
@@ -51,6 +51,10 @@ Giới hạn đã biết và chấp nhận: **không thể chặn 100% trùng ng
 | D22 | MCQ chấm local, chỉ ESSAY gọi AI | giảm mạnh chi phí: 1 program = 50 lần chấm |
 | D23 | Đánh giá tổng: số liệu tính local, nhận xét AI lưu cache | 1 AI call/program thay vì mỗi lần xem |
 | D24 | User chọn **skill + level** trước khi sinh program; bỏ `buildTopics` | tiết kiệm 1 lượt AI/program, chỉ sinh đúng nhu cầu |
+| D25 | Interview **ưu tiên `scope = INTERVIEW`**, thiếu mới fallback bộ `STUDY` | tận dụng bộ đã có, không bắt admin tạo lại nếu chưa cần |
+| D26 | Luồng interview **không gọi AI sinh bộ** | admin tạo bộ INTERVIEW trước; phỏng vấn không được chậm 3–10s giữa phiên |
+| D27 | Câu nền (seed) do **BE chọn**, system prompt + hỏi phụ do **AI service** | BE không giữ prompt; AI service không gọi BE (giữ hướng phụ thuộc hiện tại) |
+| D28 | Interview lấy **nguyên một bộ** rồi cắt bằng round-robin archetype | `archetype_quota` đã bảo đảm đa dạng; cắt N_i rải nhiều bộ làm loãng archetype |
 
 ### Điều chỉnh so với yêu cầu "bỏ archived"
 
@@ -629,7 +633,7 @@ study:
 
 | Hạng mục | Lý do |
 |---|---|
-| Nối interview vào question bank | `MockInterviewServiceImpl` hiện không đọc bảng `question`; cần bảng `interview_session_question` (phase 2) |
+| Nối interview vào question bank | phase 2 — dùng seed từ bộ có sẵn + system prompt ở AI service; **không** cần bảng `interview_session_question` |
 | Hạn mức lượt dùng của user | D8 — chức năng riêng |
 | Subtopic taxonomy | Đã thay bằng theme + archetype |
 | Embedding dedup | Không có ngưỡng dùng chung cho cặp đồng nghĩa/trái nghĩa |
@@ -652,7 +656,7 @@ Unit test offline (harness hiện tại, không cần Docker/MySQL), **phải đ
 | `AnswerGradingFlowTest` | MCQ không gọi AI; ESSAY gọi AI ngoài TX; `ai_evaluation` được ghi |
 | `ProgramSummaryTest` | số liệu bySkill/byArchetype đúng; cache stale khi có answer mới |
 | `SkillSelectionFlowTest` | `skill-options` dedupe + cap 8; `generate` từ chối `skills` rỗng, gộp skill trùng giữ level cao |
-| `QuestionPoolServiceImplTest` (sửa) | câu đã trả lời bị loại; cell hết câu → `served < requested` |
+| `QuestionBankServiceImplTest` (sửa) | câu đã trả lời bị loại; cell hết câu → `served < requested` |
 | `StudyProgramServiceImplTest` (mới) | ghi `study_topic.set_id`, bản copy có `content_key = NULL` |
 
 ## 11. Rủi ro đã chấp nhận
@@ -690,34 +694,73 @@ Repo đã có `model/entity/PositionRequiredSkill.java` với `position_id`, `sk
 
 **Không** lấy từ `study_topic.skill_tag`: đó là kết quả AI chọn cho từng user, không tất định, và chỉ có sau khi user đã học.
 
-### 12.3 Ghép một buổi interview
+### 12.3 Ghép một buổi interview (chốt cho phase 2)
 
 ```
-input: positionId, difficulty, totalQuestions (vd 25), language
-1. position_skill → danh sách (skill_key, weight), lọc difficulty_floor <= difficulty
-2. phân bổ: N_i = round(total * w_i / sum(w)); làm tròn dư dồn về skill weight cao nhất
-3. mỗi skill: `selectQuestions(cell, N_i, userId)` — **cùng hàm với study** (§7.3), thêm điều kiện scope = INTERVIEW
-            → thiếu câu thì sinh bộ mới (đồng bộ như §7.2)
-4. câu chọn theo archetype quota, ưu tiên bộ user chưa nhận; câu đã làm thì bị lọc
-5. ghi interview_session_question(session_id, question_id)
+input: jobId (title, requiredSkills, position), totalQuestions (3..10), language, userId
+1. JD → skill plan: job.requiredSkills (comma-separated) → SkillKeys.normalize;
+   trống thì match job.position với position_catalog.requiredSkills.
+   KHÔNG suy từ study_topic.skill_tag (kết quả AI chọn cho từng user, không tất định).
+2. số skill dùng k = clamp(ceil(totalQuestions / targetSize), 1, 4); quota q_i theo weight
+3. mỗi skill: lấy NGUYÊN một bộ trong cell — query scope = INTERVIEW trước,
+   thiếu thì query lại KHÔNG lọc scope (nhận STUDY). KHÔNG gọi AI sinh bộ.
+4. cắt về totalQuestions bằng trimToDiversity(): round-robin theo archetype
+   (DEFINITION → COMPARISON → APPLICATION → DEBUGGING → TRADE_OFF → SCENARIO)
+5. trả seedQuestions cho FE; transcript vẫn nằm ở interview_answer, không thêm bảng nối
 ```
 
-Thiếu câu cho một skill → hạ `N_i` và bù sang skill kế tiếp; vẫn thiếu → giảm `totalQuestions` và trả `requested`/`served` như study.
+Vì sao lấy nguyên bộ: `archetype_quota` đã bảo đảm mỗi bộ đủ 6 archetype theo tỉ lệ §6.2; cắt `N_i` câu rải nhiều bộ mới là thứ phá vỡ đa dạng. Chỉ cắt khi tổng vượt `totalQuestions`.
 
-Study và interview khác nhau ở **nguồn chọn cell** (user chọn skill từ CV vs. suy ra từ JD), không khác ở tầng lấy câu — nhờ vậy chỉ có một hàm chọn câu phải kiểm thử.
+Thiếu câu cho một skill → hạ `q_i` và bù sang skill kế tiếp; vẫn thiếu → giảm `totalQuestions` và trả `requested`/`served` như study.
 
-### 12.4 Phase 1 phải làm sẵn để phase 2 không phải migrate
+### 12.4 Contract phải đổi khi làm phase 2
+
+| Hạng mục | Thay đổi |
+|---|---|
+| `QuestionBankService.acquire(...)` | gộp tham số thành record `AcquireRequest(skillTag, difficulty, type, language, needed, userId, preferredScope, allowGenerate)`; **bỏ `position`** (dead param) |
+| `QuestionSetRotationService.select(...)` | thêm `preferredScope` (null = không lọc); fallback trong cùng hàm |
+| `InterviewSessionResponse` | thêm `seedQuestions: [{questionText, archetype, hint}]` khi `mode = AVATAR` |
+| `POST /ai/sessions` (`SessionIn`) | thêm `questions` optional; rỗng thì giữ cách sinh câu hiện tại |
+
+Study gọi `allowGenerate = true, preferredScope = null`; interview gọi `allowGenerate = false, preferredScope = INTERVIEW`.
+
+### 12.5 System prompt & hỏi phụ (AI service)
+
+Module mới `app/interview_prompt.py`, chạy được ở cả hai chế độ của `app/llm.py`:
+
+| Hàm | Nội dung |
+|---|---|
+| `build_system_prompt(jobTitle, jdText, seeds, language)` | persona người phỏng vấn + JD + seed kèm `archetype` + luật hỏi phụ + rubric 5 chiều + guardrail ngôn ngữ |
+| `build_turn_prompt(summary, lastAnswer)` | system + rolling summary + lượt cuối; **không** gửi lại toàn transcript |
+
+Luật hỏi phụ ghi trong prompt:
+
+- Mỗi lượt một câu; chỉ hỏi phụ khi câu trả lời < ~30 từ hoặc thiếu trade-off/lý do.
+- Tối đa 2 câu phụ cho mỗi seed; câu phụ phải trích lại ý ứng viên và đẩy lên SCENARIO/TRADE_OFF.
+- Không lộ đáp án mẫu; hết seed thì kết thúc phiên, không tự sinh chủ đề mới.
+- Output JSON `{nextQuestion, isFollowUp, rubricDelta}`; rubric giữ nguyên `RUBRIC_DIMENSIONS` hiện có.
+- Chế độ `template` vẫn offline: seed tuần tự + follow-up rule-based → test không cần mạng.
+
+### 12.6 Test dự kiến (phase 2)
+
+| Test | Nội dung |
+|---|---|
+| `InterviewQuestionPlannerTest` | chia quota theo weight, `k` clamp 1..4, `trimToDiversity` giữ thứ tự archetype |
+| `QuestionBankServiceImplTest` (thêm case) | `preferredScope = INTERVIEW` thiếu → fallback scope khác; `allowGenerate = false` → không gọi `QuestionSetService.generate` |
+| `InterviewPromptTest` (Python, offline) | prompt chứa JD + seed, có luật follow-up, parse được JSON rubric |
+
+### 12.7 Phase 1 phải làm sẵn để phase 2 không phải migrate
 
 | Việc | Vì sao |
 |---|---|
 | `question_set.scope` có `INTERVIEW` | chốt enum ngay |
-| `question.archetype` ghi cho mọi câu thuộc set | interview lọc theo archetype |
+| `question.archetype` ghi cho mọi câu thuộc set | interview lọc/cắt theo archetype |
 | `set_name` cho phép `Interview Backend Intern` | admin review |
 | `user_set_usage` không gắn scope | dùng chung cho cả hai |
 
-### 12.5 Không đụng trong phase 1
+### 12.8 Không đụng trong phase 1
 
-`MockInterviewServiceImpl`, bảng `interview_session_question`, `difficulty_floor`/`weight` của `position_required_skill`, API gán skill cho position.
+`MockInterviewServiceImpl`, `AcquireRequest`, `seedQuestions`, `app/interview_prompt.py`, `difficulty_floor`/`weight` của `position_required_skill`, API gán skill cho position.
 
 ## 13. Study log & đánh giá
 

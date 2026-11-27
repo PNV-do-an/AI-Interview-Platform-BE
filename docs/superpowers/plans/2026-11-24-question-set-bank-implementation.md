@@ -123,8 +123,8 @@ service/interview/AcquireResult.java        (questions, requested, served, setId
 | File | Thay đổi |
 |---|---|
 | `repository/QuestionRepository.java` | thêm query chọn câu trong cell: `set_id IS NOT NULL`, `review_status <> REJECTED`, loại `pool_question_id` đã có trong `study_answer` của user, order theo `set_id, archetype, id` |
-| `service/interview/QuestionPoolService.java` | `acquire(...)` trả `AcquireResult` |
-| `service/interview/impl/QuestionPoolServiceImpl.java` | bỏ nhánh `computeGenerationCount`/`persistPoolRows`/`markUsed` cũ; gọi rotation → miss thì `QuestionSetService.generate` ngoài TX → ghi set + câu + usage |
+| `service/interview/QuestionBankService.java` | `acquire(...)` trả `AcquireResult` |
+| `service/interview/impl/QuestionBankServiceImpl.java` | bỏ nhánh `computeGenerationCount`/`persistPoolRows`/`markUsed` cũ; gọi rotation → miss thì `QuestionSetService.generate` ngoài TX → ghi set + câu + usage |
 | `model/specification/QuestionSpecifications.java` | giữ nguyên file, nhưng `cell(...)` không còn dùng trong `acquire` (dùng cho query khác nếu cần) |
 
 Chọn câu là **hybrid theo §7.3**: bộ ưu tiên = chưa nhận → `available_at` cũ nhất → `times_used` ASC → `id` ASC
@@ -135,7 +135,7 @@ nghĩ tới việc sinh bộ mới, để `served == requested` kể cả khi b�
 ### Verify
 
 - `QuestionSetRotationTest` (mới): ưu tiên bộ chưa nhận → bộ `available_at` cũ nhất; bộ thiếu câu → bù từ bộ kế tiếp (`served == requested`, câu lấy từ 2 bộ); câu user đã trả lời bị loại; `setCountHiệuDụng` bỏ set bị REJECTED toàn bộ.
-- `QuestionPoolServiceImplTest` (viết lại): hết câu cả cell → sinh bộ mới rồi cấp; đạt trần → `served < requested`.
+- `QuestionBankServiceImplTest` (viết lại): hết câu cả cell → sinh bộ mới rồi cấp; đạt trần → `served < requested`.
 
 ---
 
@@ -247,5 +247,5 @@ Endpoints theo spec §7.1, §7.4, §7.7, §7.9 (10 route). Tất cả `@PreAutho
 |---|---|
 | Bỏ `@Transactional` khỏi `generateProgram` làm mất rollback topic | 3 TX ngắn bao đủ: program → (per skill) set+câu+topic+copy → totals |
 | `UNIQUE (skill_key, content_key)` ném khi AI sinh trùng | lọc trùng trong batch trước khi save, bắt `DataIntegrityViolationException` → chạy lại rotation |
-| `QuestionPoolServiceImplTest` cũ fail toàn bộ | viết lại theo `AcquireResult`, không giữ test cũ |
+| `QuestionBankServiceImplTest` cũ fail toàn bộ | viết lại theo `AcquireResult`, không giữ test cũ |
 | `StudyProgramController` đổi contract | báo FE trước khi merge, cập nhật `api-inventory.csv` cùng commit |

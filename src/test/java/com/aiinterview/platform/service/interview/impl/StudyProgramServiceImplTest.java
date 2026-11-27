@@ -24,7 +24,7 @@ import com.aiinterview.platform.service.document.CvService;
 import com.aiinterview.platform.service.interview.AIQuestionService;
 import com.aiinterview.platform.service.interview.AcquireResult;
 import com.aiinterview.platform.service.interview.ProgramSummaryService;
-import com.aiinterview.platform.service.interview.QuestionPoolService;
+import com.aiinterview.platform.service.interview.QuestionBankService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -69,7 +69,7 @@ class StudyProgramServiceImplTest {
     private StudyAnswerRepository studyAnswerRepository;
     private CvService cvService;
     private AIQuestionService aiQuestionService;
-    private QuestionPoolService questionPoolService;
+    private QuestionBankService questionBankService;
     private StudyProgramServiceImpl service;
 
     private User user;
@@ -84,11 +84,11 @@ class StudyProgramServiceImplTest {
         studyAnswerRepository = mock(StudyAnswerRepository.class);
         cvService = mock(CvService.class);
         aiQuestionService = mock(AIQuestionService.class);
-        questionPoolService = mock(QuestionPoolService.class);
+        questionBankService = mock(QuestionBankService.class);
 
         service = new StudyProgramServiceImpl(userCvRepository, programRepository, topicRepository,
                 questionRepository, questionSetRepository, studyAnswerRepository, cvService,
-                aiQuestionService, questionPoolService, mock(ProgramSummaryService.class), new ObjectMapper(),
+                aiQuestionService, questionBankService, mock(ProgramSummaryService.class), new ObjectMapper(),
                 transactionTemplate());
         setField(service, "questionsPerTopic", 10);
         setField(service, "questionLanguage", "en");
@@ -109,7 +109,7 @@ class StudyProgramServiceImplTest {
             return program;
         });
         when(questionSetRepository.findById(10L)).thenReturn(Optional.of(savedSet(10L, "Networking basics")));
-        when(questionPoolService.acquire(anyString(), anyString(), any(), any(), anyString(), anyInt(), anyLong()))
+        when(questionBankService.acquire(anyString(), anyString(), any(), any(), anyString(), anyInt(), anyLong()))
                 .thenReturn(new AcquireResult(List.of(copy(1L, QuestionArchetype.DEFINITION),
                         copy(2L, QuestionArchetype.SCENARIO)), 10, 10L));
         when(topicRepository.save(any(StudyTopic.class))).thenAnswer(invocation -> {
@@ -153,7 +153,7 @@ class StudyProgramServiceImplTest {
             program.setId(50L);
             return program;
         });
-        when(questionPoolService.acquire(anyString(), anyString(), any(), any(), anyString(), anyInt(), anyLong()))
+        when(questionBankService.acquire(anyString(), anyString(), any(), any(), anyString(), anyInt(), anyLong()))
                 .thenReturn(AcquireResult.empty(10));
         when(topicRepository.save(any(StudyTopic.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -163,7 +163,7 @@ class StudyProgramServiceImplTest {
 
         // Assert: 1 topic, difficulty lấy mức cao hơn
         assertThat(response.getTotalTopics()).isEqualTo(1);
-        verify(questionPoolService).acquire(anyString(), eq("Docker"), eq(DifficultyLevel.ADVANCED),
+        verify(questionBankService).acquire(anyString(), eq("Docker"), eq(DifficultyLevel.ADVANCED),
                 eq(QuestionType.ESSAY), eq("en"), anyInt(), eq(USER_ID));
     }
 
@@ -176,7 +176,7 @@ class StudyProgramServiceImplTest {
         assertThatThrownBy(() -> service.generateProgram(user, request()))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("kỹ năng");
-        verifyNoInteractions(programRepository, topicRepository, questionPoolService);
+        verifyNoInteractions(programRepository, topicRepository, questionBankService);
     }
 
     @Test
@@ -192,7 +192,7 @@ class StudyProgramServiceImplTest {
         assertThatThrownBy(() -> service.generateProgram(user, request(skills.toArray(new GenerateProgramRequest.SkillSelection[0]))))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("5");
-        verify(questionPoolService, never()).acquire(anyString(), anyString(), any(), any(), anyString(), anyInt(), anyLong());
+        verify(questionBankService, never()).acquire(anyString(), anyString(), any(), any(), anyString(), anyInt(), anyLong());
     }
 
     private void givenCvWithPosition(String position) {

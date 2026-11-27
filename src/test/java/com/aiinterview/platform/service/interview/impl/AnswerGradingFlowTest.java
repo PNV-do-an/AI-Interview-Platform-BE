@@ -18,7 +18,7 @@ import com.aiinterview.platform.model.repository.UserCvRepository;
 import com.aiinterview.platform.service.document.CvService;
 import com.aiinterview.platform.service.interview.AIQuestionService;
 import com.aiinterview.platform.service.interview.ProgramSummaryService;
-import com.aiinterview.platform.service.interview.QuestionPoolService;
+import com.aiinterview.platform.service.interview.QuestionBankService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -70,12 +70,12 @@ class AnswerGradingFlowTest {
         studyAnswerRepository = mock(StudyAnswerRepository.class);
         CvService cvService = mock(CvService.class);
         aiQuestionService = mock(AIQuestionService.class);
-        QuestionPoolService questionPoolService = mock(QuestionPoolService.class);
+        QuestionBankService questionBankService = mock(QuestionBankService.class);
         ProgramSummaryService programSummaryService = mock(ProgramSummaryService.class);
 
         service = new StudyProgramServiceImpl(userCvRepository, programRepository, topicRepository,
                 questionRepository, questionSetRepository, studyAnswerRepository, cvService,
-                aiQuestionService, questionPoolService, programSummaryService, new ObjectMapper(),
+                aiQuestionService, questionBankService, programSummaryService, new ObjectMapper(),
                 transactionTemplate());
         setField(service, "questionsPerTopic", 10);
         setField(service, "questionLanguage", "en");

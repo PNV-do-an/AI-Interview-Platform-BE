@@ -3,7 +3,13 @@ package com.aiinterview.platform.service.interview;
 import com.aiinterview.platform.model.enums.DifficultyLevel;
 import com.aiinterview.platform.model.enums.QuestionType;
 
-public interface QuestionPoolService {
+/**
+ * Ngân hàng câu hỏi dùng chung (bảng {@code question_set} + {@code question}), không phải cache.
+ *
+ * <p>Không có thành phần lưu trữ riêng: bộ thiếu thì sinh rồi ghi thẳng vào DB và trả cho
+ * request hiện tại; lần sau đọc lại từ DB.</p>
+ */
+public interface QuestionBankService {
 
     /**
      * Lay toi da {@code needed} cau hoi cho mot cell (skill + do kho + loai + ngon ngu).

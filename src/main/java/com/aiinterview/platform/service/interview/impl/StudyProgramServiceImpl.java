@@ -35,7 +35,7 @@ import com.aiinterview.platform.service.interview.AIQuestionService;
 import com.aiinterview.platform.service.interview.AcquireResult;
 import com.aiinterview.platform.service.document.CvService;
 import com.aiinterview.platform.service.interview.ProgramSummaryService;
-import com.aiinterview.platform.service.interview.QuestionPoolService;
+import com.aiinterview.platform.service.interview.QuestionBankService;
 import com.aiinterview.platform.service.interview.StudyProgramService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -71,7 +71,7 @@ public class StudyProgramServiceImpl implements StudyProgramService {
     private final StudyAnswerRepository studyAnswerRepository;
     private final CvService cvService;
     private final AIQuestionService aiQuestionService;
-    private final QuestionPoolService questionPoolService;
+    private final QuestionBankService questionBankService;
     private final ProgramSummaryService programSummaryService;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
@@ -131,7 +131,7 @@ public class StudyProgramServiceImpl implements StudyProgramService {
     private StudyTopic createTopic(User user, StudyProgram program, SkillPlan plan, int order,
                                    int perTopic, String position) {
         // Mốc 1 + 2: chọn câu trong cell, chỉ gọi AI khi cell còn chỗ — KHÔNG giữ TX ở bước này.
-        AcquireResult acquired = questionPoolService.acquire(
+        AcquireResult acquired = questionBankService.acquire(
                 position, plan.skillName(), plan.difficulty(),
                 QuestionType.ESSAY, questionLanguage, perTopic, user.getId());
 
@@ -480,7 +480,7 @@ public class StudyProgramServiceImpl implements StudyProgramService {
                 continue;
             }
             String skillName = selection.getSkillName().trim();
-            // Phải trùng hàm với QuestionPoolService.acquire, nếu lệch thì tra sai cell (§7.10).
+            // Phải trùng hàm với QuestionBankService.acquire, nếu lệch thì tra sai cell (§7.10).
             String skillKey = SkillKeys.normalize(skillName);
             if (skillKey.isEmpty()) {
                 continue;

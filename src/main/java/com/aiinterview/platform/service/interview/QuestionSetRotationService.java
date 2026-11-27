@@ -7,7 +7,7 @@ import com.aiinterview.platform.model.enums.QuestionType;
 import java.util.List;
 
 /**
- * Chọn câu trong một cell (spec 2026-11-24 §7.3). Tách khỏi {@link QuestionPoolService} để
+ * Chọn câu trong một cell (spec 2026-11-24 §7.3). Tách khỏi {@link QuestionBankService} để
  * phần "đọc + sắp ưu tiên + lọc câu đã làm" kiểm thử được mà không cần AI.
  *
  * <p>Hybrid: ưu tiên lấy đủ câu từ **một** bộ (giữ theme + mạch tăng dần), chỉ bù từ bộ kế tiếp

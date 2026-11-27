@@ -14,7 +14,7 @@ import com.aiinterview.platform.model.repository.QuestionRepository;
 import com.aiinterview.platform.model.repository.QuestionSetRepository;
 import com.aiinterview.platform.model.repository.SkillSubtopicRepository;
 import com.aiinterview.platform.service.interview.AcquireResult;
-import com.aiinterview.platform.service.interview.QuestionPoolService;
+import com.aiinterview.platform.service.interview.QuestionBankService;
 import com.aiinterview.platform.service.interview.QuestionSetRotationService;
 import com.aiinterview.platform.service.interview.QuestionSetService;
 import lombok.RequiredArgsConstructor;
@@ -33,12 +33,15 @@ import java.util.Set;
  * Ghép chọn câu (§7.3) với sinh bộ (§7.3.1): câu có sẵn trong cell được cấp trước,
  * chỉ gọi AI khi cell còn chỗ và vẫn thiếu câu.
  *
+ * <p>Đây là lớp truy cập ngân hàng câu hỏi trong DB — không có cache. Bộ mới sinh ra được
+ * ghi ngay rồi trả cho request hiện tại.</p>
+ *
  * <p>{@code position} chỉ còn để giữ chữ ký cho interview: bộ câu hỏi không gắn position (D14).</p>
  */
 @Service
 @RequiredArgsConstructor
 @Slf4j
-public class QuestionPoolServiceImpl implements QuestionPoolService {
+public class QuestionBankServiceImpl implements QuestionBankService {
 
     private final QuestionRepository questionRepository;
     private final QuestionSetRepository questionSetRepository;
@@ -70,7 +73,7 @@ public class QuestionPoolServiceImpl implements QuestionPoolService {
         rotationService.markServed(userId, servedSetIds);
         List<Question> assigned = picked.stream().map(this::copyForAssignment).toList();
 
-        log.info("pool cell={}|{}|{}|{} reused={} generated={} need={} served={} sets={}",
+        log.info("bank cell={}|{}|{}|{} reused={} generated={} need={} served={} sets={}",
                 skillKey, difficulty, type, cellLanguage, reused, generated, needed, assigned.size(), servedSetIds);
         return new AcquireResult(assigned, needed, servedSetIds.isEmpty() ? null : servedSetIds.get(0));
     }

@@ -159,6 +159,13 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(404).body(error);
     }
 
+    @ExceptionHandler(ConflictException.class)
+    public ResponseEntity<?> handleConflict(ConflictException ex, HttpServletRequest request) {
+        ErrorModel error = new ErrorModel(409, ex.getMessage(), request.getRequestURL().toString(), LocalDateTime.now(),
+                new HashMap<>());
+        return ResponseEntity.status(409).body(error);
+    }
+
     @ExceptionHandler(MailDeliveryException.class)
     public ResponseEntity<?> handleMailDelivery(MailDeliveryException ex, HttpServletRequest request) {
         ErrorModel error = new ErrorModel(502, ex.getMessage(), request.getRequestURL().toString(), LocalDateTime.now(),

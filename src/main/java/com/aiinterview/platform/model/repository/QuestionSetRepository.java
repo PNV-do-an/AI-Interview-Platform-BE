@@ -2,8 +2,13 @@ package com.aiinterview.platform.model.repository;
 
 import com.aiinterview.platform.model.entity.QuestionSet;
 import com.aiinterview.platform.model.enums.DifficultyLevel;
+import com.aiinterview.platform.model.enums.QuestionSetScope;
 import com.aiinterview.platform.model.enums.QuestionType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -24,4 +29,18 @@ public interface QuestionSetRepository extends JpaRepository<QuestionSet, Long> 
             String skillKey, DifficultyLevel difficulty, QuestionType questionType, String language);
 
     long countBySubtopicId(Long subtopicId);
+
+    /** Bộ đang trỏ vào subtopic — đầu vào của gộp nhãn (spec §7.9). */
+    List<QuestionSet> findBySubtopicId(Long subtopicId);
+
+    /** Màn hậu kiểm: lọc theo skill/difficulty/scope, mới nhất trước (spec §7.7). */
+    @Query("select s from QuestionSet s "
+            + "where (:skillKey is null or s.skillKey = :skillKey) "
+            + "and (:difficulty is null or s.difficulty = :difficulty) "
+            + "and (:scope is null or s.scope = :scope) "
+            + "order by s.id desc")
+    Page<QuestionSet> search(@Param("skillKey") String skillKey,
+                             @Param("difficulty") DifficultyLevel difficulty,
+                             @Param("scope") QuestionSetScope scope,
+                             Pageable pageable);
 }
