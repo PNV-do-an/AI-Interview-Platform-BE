@@ -81,6 +81,15 @@ public class PayosServiceImpl implements PayosService {
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
+    /** Backward-compatible constructor for callers/tests that no longer pass a WalletService. */
+    public PayosServiceImpl(PayosTransactionRepository txnRepository,
+                            UserRepository userRepository,
+                            ObjectMapper objectMapper,
+                            RestTemplateBuilder restTemplateBuilder,
+                            PlatformTransactionManager transactionManager) {
+        this(txnRepository, null, userRepository, objectMapper, restTemplateBuilder, transactionManager);
+    }
+
     @Value("${app.payos.client-id:}")
     private String clientId;
     @Value("${app.payos.api-key:}")
@@ -404,12 +413,8 @@ public class PayosServiceImpl implements PayosService {
         if (!isBlank(reference)) txn.setReference(reference);
         txnRepository.save(txn);
 
-        User user = userRepository.findById(txn.getUserId()).orElse(null);
-        if (user != null) {
-            walletService.creditAvailable(user, txn.getAmount(), "PAYOS_TOPUP", "PAYOS",
-                    txn.getId(), "PAYOS-" + txn.getOrderCode(),
-                    "Nap tien qua payOS " + txn.getOrderCode());
-        }
+        // Direct purchase flow: payOS confirmation no longer credits a wallet balance.
+        // Fulfillment of the purchased package/order is handled by the domain layer.
     }
 
     /** Khoá row rồi xác nhận, tránh webhook và return/status cộng tiền hai lần. */

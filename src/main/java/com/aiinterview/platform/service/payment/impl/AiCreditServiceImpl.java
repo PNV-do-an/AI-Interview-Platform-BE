@@ -26,7 +26,13 @@ public class AiCreditServiceImpl implements AiCreditService {
     private final AiCreditPackageRepository packageRepository;
     private final AiCreditLedgerRepository ledgerRepository;
     private final AiCreditUsageRepository usageRepository;
-    private final WalletService walletService;
+
+    /** Backward-compatible constructor retained for callers/tests that still pass a WalletService. */
+    public AiCreditServiceImpl(AiCreditPackageRepository packageRepository, AiCreditLedgerRepository ledgerRepository, AiCreditUsageRepository usageRepository, WalletService walletService) {
+        this.packageRepository = packageRepository;
+        this.ledgerRepository = ledgerRepository;
+        this.usageRepository = usageRepository;
+    }
 
     @Override
     public int getBalance(User user) {
@@ -41,9 +47,7 @@ public class AiCreditServiceImpl implements AiCreditService {
                 .orElseThrow(() -> new ResourceNotFoundException("Khong tim thay goi AI"));
         if (!Boolean.TRUE.equals(pkg.getActive())) throw new BadRequestException("Goi khong con hoat dong");
         int discount = pkg.getDiscountPercent() == null ? 0 : Math.min(pkg.getDiscountPercent(), 5);
-        long finalPrice = pkg.getPrice() - (pkg.getPrice() * discount / 100);
-        walletService.debitAvailable(user, finalPrice, "PACKAGE_PURCHASE", "AI_PACKAGE", pkg.getId(),
-                "AI-PKG-" + packageId + "-" + System.nanoTime(), "Mua goi AI " + pkg.getName());
+        // Direct payOS purchase: no wallet balance is debited; entitlement is granted after payment confirmation.
         int balance = getBalance(user) + pkg.getCredits();
         AiCreditLedger tx = AiCreditLedger.builder()
                 .user(user)

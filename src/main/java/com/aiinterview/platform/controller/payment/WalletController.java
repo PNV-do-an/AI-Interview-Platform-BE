@@ -1,8 +1,6 @@
 package com.aiinterview.platform.controller.payment;
 
 import com.aiinterview.platform.common.response.ApiResponse;
-import com.aiinterview.platform.model.dto.request.TopupRequest;
-import com.aiinterview.platform.model.dto.request.TopupWebhookRequest;
 import com.aiinterview.platform.model.dto.request.UpgradeAccountRequest;
 import com.aiinterview.platform.model.dto.response.WalletResponse;
 import com.aiinterview.platform.model.entity.User;
@@ -32,14 +30,6 @@ public class WalletController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<WalletResponse>> me() {
         User u = SecurityUtils.getCurrentUser(userRepository);
-        return ResponseEntity.ok(ApiResponse.success(WalletResponse.from(walletService.getOrCreateWallet(u))));
-    }
-
-    @PostMapping("/topup")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<ApiResponse<WalletResponse>> topup(@Valid @RequestBody TopupRequest req) {
-        User u = SecurityUtils.getCurrentUser(userRepository);
-        walletService.topUp(u, req.getAmount(), req.getIdempotencyKey(), "Nap tien");
         return ResponseEntity.ok(ApiResponse.success(WalletResponse.from(walletService.getOrCreateWallet(u))));
     }
 
@@ -75,13 +65,4 @@ public class WalletController {
         }
         return 299_000L;
     }
-
-    @PostMapping("/webhook/topup")
-    public ResponseEntity<ApiResponse<String>> webhook(@RequestBody TopupWebhookRequest req) {
-        // resolve user
-        User u = userRepository.findById(req.getUserId()).orElseThrow();
-        walletService.topUp(u, req.getAmount(), req.getProviderTxId(), "Webhook topup");
-        return ResponseEntity.ok(ApiResponse.success("OK"));
-    }
 }
-

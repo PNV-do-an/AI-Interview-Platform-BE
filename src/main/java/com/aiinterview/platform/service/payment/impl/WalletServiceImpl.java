@@ -36,30 +36,6 @@ public class WalletServiceImpl implements WalletService {
 
     @Override
     @Transactional
-    public WalletTransaction topUp(User user, long amount, String idempotencyKey, String description) {
-        if (amount <= 0) throw new BadRequestException("Số tiền nạp phải lớn hơn 0");
-        if (idempotencyKey != null) {
-            var existing = txRepository.findByIdempotencyKey(idempotencyKey);
-            if (existing.isPresent()) return existing.get();
-        }
-        Wallet wallet = walletRepository.findByUserForUpdate(user).orElseGet(() -> walletRepository.save(Wallet.builder().user(user).build()));
-        long newBalance = nz(wallet.getAvailableBalance()) + amount;
-        wallet.setAvailableBalance(newBalance);
-        walletRepository.save(wallet);
-        WalletTransaction tx = WalletTransaction.builder()
-                .user(user)
-                .type(WalletTxType.TOPUP)
-                .amount(amount)
-                .balanceAfter(newBalance)
-                .referenceType("TOPUP")
-                .idempotencyKey(idempotencyKey)
-                .description(description == null ? "Nạp tiền" : description)
-                .build();
-        return txRepository.save(tx);
-    }
-
-    @Override
-    @Transactional
     public void debitAvailable(User user, long amount, String type, String refType, Long refId, String idempotencyKey, String description) {
         if (amount <= 0) throw new BadRequestException("Số tiền phải lớn hơn 0");
         if (idempotencyKey != null && txRepository.existsByIdempotencyKey(idempotencyKey)) return;
