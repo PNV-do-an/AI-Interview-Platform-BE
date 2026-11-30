@@ -232,6 +232,12 @@ Mỗi mục ghi cách kiểm chứng. "Đã đo" = tự chạy; "agent báo" = g
   2026-11-30 thành dòng 167.
 - **Lỗi đang mở của luồng phỏng vấn (F1–F7)**: `docs/bug-report-2026-11-30-interview-flow.md` — ưu tiên F2-01
   (câu nền > 2000 ký tự làm start 500), F2-02 (start không có `language`), F1-01 (MOCK đáp án đúng luôn option 0).
+- **Tư vấn vị trí (2026-11-30)**: xếp hạng theo % khớp trước rồi số kỹ năng khớp; kỹ năng trùng key chỉ
+  tính một lần; implied skills mới là map tĩnh **phía CV** (`mysql/mariadb/postgresql/sql server/sqlite → sql`,
+  `spring boot → spring`, `typescript → javascript`) qua `SkillMatcher.cvKeys()`. Level: `LevelRank` quy đổi
+  nhãn cấp bậc (`MID` của catalog = `MIDDLE` của hồ sơ), `levelGap` trả trong cả 2 endpoint gợi ý và CV flow
+  thêm cảnh báo `LEVEL_UP` khi vị trí đích cao hơn `targetLevel`. Chưa làm: ảnh chụp MARKET, xếp hạng có
+  trọng số độ khó/level (hiện level chỉ hiển thị, không đổi thứ tự).
 
 ## Quyết định đã chốt (để khỏi hỏi lại)
 
