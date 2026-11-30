@@ -19,13 +19,14 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
  * Gợi ý vị trí dựa trên kỹ năng trong CV: so khớp qua {@link SkillMatcher} (không phân biệt hoa
- * thường, dấu phân cách, alias), xếp hạng theo số kỹ năng khớp rồi tới phần trăm khớp, và bỏ hẳn
+ * thường, dấu phân cách, alias), xếp hạng theo phần trăm khớp rồi tới số kỹ năng khớp, và bỏ hẳn
  * vị trí không khớp kỹ năng nào để danh sách gợi ý không bị "rác".
  *
  * <p>Mỗi test chia 3 khối comment: <b>Arrange</b> → <b>Act</b> → <b>Assert</b>.</p>
@@ -90,7 +91,7 @@ class PositionRecommendationServiceImplTest {
     }
 
     @Test
-    void ranksByMatchedCountThenPercentageThenTitle() {
+    void ranksByPercentageThenMatchedCountThenTitle() {
         // Arrange: 4 vị trí — A và C cùng khớp 4 kỹ năng nhưng C ít yêu cầu hơn (100% so với 67%),
         // B khớp 1, D không khớp gì
         givenCvSkills("Java", "Docker", "MySQL", "React");
@@ -108,6 +109,72 @@ class PositionRecommendationServiceImplTest {
                 .containsExactly("C Fullstack", "A Backend", "B Frontend");
         assertThat(result).extracting(PositionRecommendationResponse::getMatchedSkillCount)
                 .containsExactly(4, 4, 1);
+    }
+
+    @Test
+    void ranksHigherPercentageBeforeMoreMatchedSkills() {
+        // Arrange: CV khớp 6/10 kỹ năng của vị trí rộng (60%) và 2/2 của vị trí hẹp (100%)
+        givenCvSkills("Java", "Docker", "MySQL", "React", "Redis", "Kafka");
+        givenPositions(
+                position(1L, "Broad Backend", "Java", "Docker", "MySQL", "React", "Redis", "Kafka",
+                        "Kubernetes", "Terraform", "AWS", "GraphQL"),
+                position(2L, "Narrow Backend", "Java", "Docker"));
+
+        // Act
+        List<PositionRecommendationResponse> result = service.recommend(USER_ID, 10);
+
+        // Assert: độ phủ quyết định thứ tự — 100% đứng trước 60% dù khớp ít kỹ năng hơn
+        assertThat(result).extracting(PositionRecommendationResponse::getTitle)
+                .containsExactly("Narrow Backend", "Broad Backend");
+        assertThat(result).extracting(PositionRecommendationResponse::getMatchPercentage)
+                .containsExactly(100, 60);
+    }
+
+    @Test
+    void countsDuplicateRequiredSkillsOnce() {
+        // Arrange: vị trí khai báo "REST API" và "RESTful APIs" — sau chuẩn hoá là cùng một kỹ năng
+        givenCvSkills("REST API", "Java");
+        givenPositions(position(1L, "Backend Developer", "Java", "REST API", "RESTful APIs"));
+
+        // Act
+        List<PositionRecommendationResponse> result = service.recommend(USER_ID, 10);
+
+        // Assert: chỉ tính 1 kỹ năng REST — khớp 2/2 = 100% thay vì 2/3 = 67%
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getRequiredSkillCount()).isEqualTo(2);
+        assertThat(result.get(0).getMatchedSkillCount()).isEqualTo(2);
+        assertThat(result.get(0).getMatchPercentage()).isEqualTo(100);
+    }
+
+    @Test
+    void matchesConcreteDatabaseAgainstSqlRequirement() {
+        // Arrange: CV ghi "MySQL", vị trí chỉ yêu cầu kỹ năng chung "SQL"
+        givenCvSkills("MySQL");
+        givenPositions(position(1L, "Data Analyst", "SQL", "Excel"));
+
+        // Act
+        List<PositionRecommendationResponse> result = service.recommend(USER_ID, 10);
+
+        // Assert: MySQL suy ra SQL nên vị trí vào danh sách với 1/2 = 50%
+        assertThat(result).extracting(PositionRecommendationResponse::getTitle)
+                .containsExactly("Data Analyst");
+        assertThat(result.get(0).getMatchedSkills()).containsExactly("SQL");
+        assertThat(result.get(0).getMatchPercentage()).isEqualTo(50);
+    }
+
+    @Test
+    void doesNotInferFrameworkFromLanguageNorDownward() {
+        // Arrange: CV ghi "Java" và "Spring"; vị trí yêu cầu "Java" + "Spring Boot"
+        givenCvSkills("Java", "Spring");
+        givenPositions(position(1L, "Backend Developer", "Java", "Spring Boot"));
+
+        // Act
+        List<PositionRecommendationResponse> result = service.recommend(USER_ID, 10);
+
+        // Assert: chỉ Java khớp (1/2 = 50%) — không suy diễn Java -> Spring Boot, không đảo Spring -> Spring Boot
+        assertThat(result.get(0).getMatchedSkills()).containsExactly("Java");
+        assertThat(result.get(0).getMissingSkills()).containsExactly("Spring Boot");
+        assertThat(result.get(0).getMatchPercentage()).isEqualTo(50);
     }
 
     @Test
@@ -184,11 +251,49 @@ class PositionRecommendationServiceImplTest {
 
     /** Stub CV hiện tại + danh sách kỹ năng của CV đó (service đọc kỹ năng qua userSkillRepository). */
     private void givenCvSkills(String... skillNames) {
-        UserCv cv = UserCv.builder().id(CV_ID).build();
+        givenCv(null, skillNames);
+    }
+
+    /** Stub CV có cấp bậc mục tiêu + danh sách kỹ năng. */
+    private void givenCv(String targetLevel, String... skillNames) {
+        UserCv cv = UserCv.builder().id(CV_ID).targetLevel(targetLevel).build();
         when(userCvRepository.findTopByUserIdOrderByUpdatedAtDesc(USER_ID)).thenReturn(Optional.of(cv));
         when(userSkillRepository.findByCvId(CV_ID)).thenReturn(Arrays.stream(skillNames)
                 .map(name -> UserSkill.builder().cv(cv).skillName(name).build())
                 .toList());
+    }
+
+    @Test
+    void leavesLevelGapNullWhenUserHasNoTargetLevel() {
+        // Arrange: CV chưa chọn cấp bậc mục tiêu
+        givenCvSkills("Java");
+        givenPositions(positionWithLevel(1L, "Senior Backend", "SENIOR", "Java"));
+
+        // Act
+        List<PositionRecommendationResponse> result = service.recommend(USER_ID, 10);
+
+        // Assert: không so sánh được thì để null thay vì mặc định 0 (0 sẽ che mất lệch level)
+        assertThat(result.get(0).getLevelGap()).isNull();
+        assertThat(result.get(0).getTargetLevel()).isNull();
+    }
+
+    @Test
+    void reportsLevelGapAgainstUserTargetLevel() {
+        // Arrange: mục tiêu MIDDLE, ba vị trí cùng khớp Java nhưng khác cấp bậc
+        givenCv("MIDDLE", "Java");
+        givenPositions(
+                positionWithLevel(1L, "Junior Backend", "JUNIOR", "Java"),
+                positionWithLevel(2L, "Mid Backend", "MID", "Java"),
+                positionWithLevel(3L, "Senior Backend", "SENIOR", "Java"));
+
+        // Act
+        List<PositionRecommendationResponse> result = service.recommend(USER_ID, 10);
+
+        // Assert: cùng 100% nên xếp theo title; gap = hạng vị trí - hạng mục tiêu
+        assertThat(result)
+                .extracting(PositionRecommendationResponse::getTitle, PositionRecommendationResponse::getLevelGap)
+                .containsExactly(tuple("Junior Backend", -1), tuple("Mid Backend", 0), tuple("Senior Backend", 1));
+        assertThat(result).allSatisfy(item -> assertThat(item.getTargetLevel()).isEqualTo("MIDDLE"));
     }
 
     /** Stub danh sách vị trí active mà service sẽ xếp hạng. */
@@ -199,11 +304,19 @@ class PositionRecommendationServiceImplTest {
 
     /** Dựng PositionCatalog kèm kỹ năng đã chuẩn hoá skill_key (giống dữ liệu seed trong DB). */
     private PositionCatalog position(Long id, String title, String... requiredSkills) {
+        return positionWithLevel(id, title, "MID", requiredSkills);
+    }
+
+    /**
+     * Dựng PositionCatalog với cấp bậc chỉ định (catalog seed dùng MID/SENIOR). Đặt tên riêng thay vì
+     * overload {@code position(...)} để không nhập nhằng với biến thiên kỹ năng của helper kia.
+     */
+    private PositionCatalog positionWithLevel(Long id, String title, String level, String... requiredSkills) {
         PositionCatalog position = PositionCatalog.builder()
                 .id(id)
                 .title(title)
                 .slug(title.toLowerCase().replace(' ', '-'))
-                .level("MID")
+                .level(level)
                 .description(title + " description")
                 .active(true)
                 .build();

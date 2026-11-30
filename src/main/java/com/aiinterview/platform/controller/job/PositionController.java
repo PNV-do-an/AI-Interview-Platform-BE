@@ -22,7 +22,8 @@ public class PositionController {
     private final PositionRecommendationService positionRecommendationService;
     private final UserService userService;
 
-    /** GET /api/v1/positions/recommendations — xep hang vi tri theo so ky nang trong CV trung khop */
+    /** GET /api/v1/positions/recommendations — xếp hạng vị trí theo độ phủ kỹ năng của CV
+     * (phần trăm khớp trước, số kỹ năng khớp sau). */
     @GetMapping("/recommendations")
     public ResponseEntity<ApiResponse<List<PositionRecommendationResponse>>> getRecommendations(
             @RequestParam(defaultValue = "10") int limit,

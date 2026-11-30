@@ -145,6 +145,22 @@ class CvServiceImplTest {
     }
 
     @Test
+    void getCvWarnsLevelUpWhenTargetPositionIsAboveTargetLevel() {
+        // Arrange: mục tiêu MIDDLE nhưng chọn vị trí SENIOR (gap +1), danh sách gợi ý rỗng
+        when(userCvRepository.findByUserId(USER_ID)).thenReturn(Optional.of(UserCv.builder()
+                .id(1L).targetPositionId(5L).targetLevel("MIDDLE").build()));
+        when(positionRecommendationService.recommend(USER_ID, 5)).thenReturn(List.of());
+        when(positionRecommendationService.matchPosition(USER_ID, 5L))
+                .thenReturn(positionWithLevel(5L, "DevOps Engineer", 2, 40, "SENIOR", 1));
+
+        // Act
+        CvParseResponse response = service.getCv(USER_ID);
+
+        // Assert: cảnh báo độc lập với xếp hạng, chỉ nhắc chứ không chặn
+        assertThat(response.getWarnings()).containsExactly("LEVEL_UP");
+    }
+
+    @Test
     void parseCvTextRejectsUnknownTargetPositionBeforeCallingAi() {
         // Arrange: id không có trong catalog active
         when(positionCatalogRepository.findByIdAndActiveTrue(99L)).thenReturn(Optional.empty());
@@ -195,9 +211,17 @@ class CvServiceImplTest {
     }
 
     private PositionRecommendationResponse position(Long id, String title, int matchedCount, int percentage) {
+        return positionWithLevel(id, title, matchedCount, percentage, null, null);
+    }
+
+    /** Bản có cấp bậc + levelGap để kiểm tra cảnh báo LEVEL_UP của luồng vị trí đích. */
+    private PositionRecommendationResponse positionWithLevel(Long id, String title, int matchedCount,
+                                                             int percentage, String level, Integer levelGap) {
         return PositionRecommendationResponse.builder()
                 .positionId(id)
                 .title(title)
+                .level(level)
+                .levelGap(levelGap)
                 .matchedSkillCount(matchedCount)
                 .matchPercentage(percentage)
                 .build();

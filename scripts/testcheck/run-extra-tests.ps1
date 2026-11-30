@@ -6,6 +6,7 @@ $root = 'src/test/java/com/aiinterview/platform'
 $sources = @(
   "$root/service/job/impl/PositionRecommendationServiceImplTest.java",
   "$root/common/util/SkillMatcherTest.java",
+  "$root/common/util/LevelRankTest.java",
   "$root/common/util/SkillKeysTest.java",
   "$root/common/util/QuestionContentKeyTest.java",
   "$root/service/interview/impl/QuestionBankServiceImplTest.java",
@@ -32,6 +33,7 @@ $sources = @(
 $tests = @(
   'com.aiinterview.platform.service.job.impl.PositionRecommendationServiceImplTest',
   'com.aiinterview.platform.common.util.SkillMatcherTest',
+  'com.aiinterview.platform.common.util.LevelRankTest',
   'com.aiinterview.platform.common.util.SkillKeysTest',
   'com.aiinterview.platform.common.util.QuestionContentKeyTest',
   'com.aiinterview.platform.service.interview.impl.QuestionBankServiceImplTest',

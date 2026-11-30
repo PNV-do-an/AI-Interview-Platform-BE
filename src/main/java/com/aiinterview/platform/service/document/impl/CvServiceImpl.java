@@ -48,6 +48,7 @@ public class CvServiceImpl implements CvService {
     private static final long MAX_FILE_SIZE = 10L * 1024 * 1024;
     private static final int RECOMMENDATION_LIMIT = 5;
     private static final String POSITION_MISMATCH = "POSITION_MISMATCH";
+    private static final String LEVEL_UP = "LEVEL_UP";
 
     private final UserCvRepository userCvRepository;
     private final UserSkillRepository userSkillRepository;
@@ -187,7 +188,8 @@ public class CvServiceImpl implements CvService {
     /**
      * Vị trí đích là "luồng chính": luôn trả breakdown của nó (kể cả khi bị bộ lọc matched > 0
      * loại khỏi recommendedPositions) và gắn cảnh báo POSITION_MISMATCH khi nó kém hơn hẳn
-     * gợi ý tốt nhất. Không chặn người dùng, và không làm hỏng response nếu tính lỗi.
+     * gợi ý tốt nhất, LEVEL_UP khi cấp bậc của nó cao hơn cấp bậc mục tiêu của người dùng.
+     * Không chặn người dùng, và không làm hỏng response nếu tính lỗi.
      */
     private void attachTargetPosition(CvParseResponse response, Long userId) {
         Long targetPositionId = response.getTargetPositionId();
@@ -203,6 +205,13 @@ public class CvServiceImpl implements CvService {
             return;
         }
         response.setTargetPositionMatch(target);
+
+        // Cảnh báo độc lập với xếp hạng: vị trí đích đòi cấp bậc cao hơn cấp bậc người dùng chọn,
+        // nên vẫn bắn kể cả khi danh sách gợi ý rỗng.
+        Integer levelGap = target.getLevelGap();
+        if (levelGap != null && levelGap > 0) {
+            response.getWarnings().add(LEVEL_UP);
+        }
 
         List<PositionRecommendationResponse> ranked = response.getRecommendedPositions();
         if (ranked == null || ranked.isEmpty()) {

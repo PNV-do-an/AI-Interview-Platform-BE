@@ -80,4 +80,32 @@ class SkillMatcherTest {
         assertThat(SkillMatcher.matches(cvKeys, "Docker")).isFalse();
         assertThat(SkillMatcher.matches(Set.of(), "HTML")).isFalse();
     }
+
+    @Test
+    void cvKeysAddsGeneralSkillBehindConcreteOne() {
+        // Chỉ phía CV mới suy ra kỹ năng chung, để JD "SQL" vẫn nhận được CV ghi MySQL/PostgreSQL
+        assertThat(SkillMatcher.cvKeys("MySQL")).containsExactly("mysql", "sql");
+        assertThat(SkillMatcher.cvKeys("PostgreSQL")).containsExactly("postgresql", "sql");
+        assertThat(SkillMatcher.cvKeys("SQL Server")).containsExactly("sql server", "sql");
+        assertThat(SkillMatcher.cvKeys("Spring Boot")).containsExactly("spring boot", "spring");
+        assertThat(SkillMatcher.cvKeys("TypeScript")).containsExactly("typescript", "javascript");
+    }
+
+    @Test
+    void cvKeysNeverImpliesDownward() {
+        // Nếu đảo chiều, CV ghi "Spring" sẽ khớp JD "Spring Boot" và điểm bị thổi lên
+        assertThat(SkillMatcher.cvKeys("Spring")).containsExactly("spring");
+        assertThat(SkillMatcher.cvKeys("SQL")).containsExactly("sql");
+        assertThat(SkillMatcher.cvKeys("Java")).containsExactly("java");
+        assertThat(SkillMatcher.cvKeys("JavaScript")).containsExactly("javascript");
+    }
+
+    @Test
+    void cvKeysKeepsCompoundExpansionAndBlankHandling() {
+        assertThat(SkillMatcher.cvKeys("HTML/CSS")).containsExactly("html/css", "html", "css");
+        assertThat(SkillMatcher.cvKeys("MySQL, PostgreSQL"))
+                .containsExactly("mysql, postgresql", "mysql", "postgresql", "sql");
+        assertThat(SkillMatcher.cvKeys(null)).isEmpty();
+        assertThat(SkillMatcher.cvKeys("   ")).isEmpty();
+    }
 }

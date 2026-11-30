@@ -49,7 +49,10 @@ public class CvParseResponse {
      */
     private PositionRecommendationResponse targetPositionMatch;
 
-    /** Mã cảnh báo cho FE xử lý; hiện tại chỉ có POSITION_MISMATCH. */
+    /**
+     * Mã cảnh báo cho FE xử lý: {@code POSITION_MISMATCH} (vị trí đích kém hơn hẳn gợi ý tốt
+     * nhất) và {@code LEVEL_UP} (cấp bậc vị trí đích cao hơn {@code targetLevel} của người dùng).
+     */
     @Builder.Default
     private List<String> warnings = new ArrayList<>();
 

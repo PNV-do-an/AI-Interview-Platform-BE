@@ -27,6 +27,20 @@ public final class SkillMatcher {
 
     private static final Map<String, String> MATCH_ALIASES = buildAliases();
 
+    /**
+     * Quan hệ một chiều "biết X thì tính là biết Y chung hơn". Không đặt trong {@link #normalize}
+     * vì normalize dùng cho cả phía JD — đặt vào đó thì JD "SQL" sẽ tự động khớp CV "MySQL"
+     * theo cả hai chiều và điểm khớp bị thổi lên.
+     */
+    private static final Map<String, String> IMPLIED_GENERAL = Map.ofEntries(
+            Map.entry("mysql", "sql"),
+            Map.entry("mariadb", "sql"),
+            Map.entry("postgresql", "sql"),
+            Map.entry("sql server", "sql"),
+            Map.entry("sqlite", "sql"),
+            Map.entry("spring boot", "spring"),
+            Map.entry("typescript", "javascript"));
+
     /** Hậu tố phiên bản: "java 17", "spring boot 3", "rest api 2.0". */
     private static final Pattern VERSION_SUFFIX = Pattern.compile("\\s+\\d+(\\.\\d+)*$");
 
@@ -90,6 +104,28 @@ public final class SkillMatcher {
             }
         }
         return keys;
+    }
+
+    /**
+     * Tập khóa dùng cho phía CV: như {@link #keys(String)} nhưng cộng thêm kỹ năng chung suy ra
+     * được từ kỹ năng cụ thể ("MySQL" -> "sql", "Spring Boot" -> "spring").
+     *
+     * <p>Chỉ dùng cho CV. Phía vị trí vẫn dùng {@link #keys(String)}, nên CV ghi "Spring" không
+     * khớp vị trí yêu cầu "Spring Boot" — quan hệ suy diễn là một chiều, không được đảo.</p>
+     */
+    public static Set<String> cvKeys(String raw) {
+        Set<String> baseKeys = keys(raw);
+        if (baseKeys.isEmpty()) {
+            return baseKeys;
+        }
+        Set<String> expanded = new LinkedHashSet<>(baseKeys);
+        for (String key : baseKeys) {
+            String general = IMPLIED_GENERAL.get(key);
+            if (general != null) {
+                expanded.add(general);
+            }
+        }
+        return expanded;
     }
 
     /** True nếu một trong các tên ứng viên (skill_key / skill_name) có khóa nằm trong tập khóa của CV. */
