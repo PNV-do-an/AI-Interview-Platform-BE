@@ -18,7 +18,7 @@ Phạm vi: phase 1 (study program). Interview để phase 2.
 | `model/entity/UserSkill.java` (`cv_id`, `skillName`, `proficiencyLevel`, `yearsExperience`) + `UserSkillRepository` | `GET /study/skill-options` đọc thẳng bảng này của CV mới nhất, **không parse lại CV** |
 | `model/entity/PositionRequiredSkill.java` (`position_id`, `skill_name`, `skill_key`) | phase 2 dùng lại, chỉ thêm `weight`, `difficulty_floor` |
 | `common/util/SkillKeys.java` | chuẩn hoá `skillKey` cho set/subtopic — PHẢI cùng hàm với `acquire` |
-| pattern `@Value("${study.question-pool.refill-batch:20}")` | config mới dùng cùng kiểu, không bắt buộc sửa `application.yml` |
+| pattern `@Value("${study.question-set.target-size:10}")` | config mới dùng cùng kiểu, khoá khai trong `application.yml` → `study.question-set.*` (block `study.question-pool` cũ đã xoá vì không ai đọc) |
 
 ---
 

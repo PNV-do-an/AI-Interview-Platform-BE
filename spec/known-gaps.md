@@ -178,6 +178,61 @@ Mỗi mục ghi cách kiểm chứng. "Đã đo" = tự chạy; "agent báo" = g
   quyết định duyệt), còn `users`/`dashboard`/`settings`/`permissions`/`categories`/`audit-logs` vẫn
   ADMIN-only ⇒ ma trận 006 mô tả "admin-console = adminOnly" vẫn đúng cho các màn kia.
 
+## Ngân hàng câu hỏi + study program (2026-11-27, spec `docs/superpowers/specs/2026-11-24-question-set-bank-design.md`)
+
+- **`QuestionSpecifications` là code chết**: `model/specification/QuestionSpecifications.java` còn 3 predicate
+  (`pool`, `cell`, `unseenBy`) nhưng grep toàn `src/` chỉ ra chính file đó; luồng cấp bộ đi qua
+  `QuestionSetRepository`/`QuestionRepository` nên predicate cũ không tham gia. Xoá được ngay, giữ lại chỉ để
+  đối chiếu nếu viết lại truy vấn bằng Specification.
+- **Sinh bộ nằm lẫn trong bank impl**: `QuestionBankServiceImpl.createSet` tự ghi subtopic +
+  `question_set` + `question` trong `TransactionTemplate` thay vì tách một `QuestionSetGeneratorService`;
+  hệ quả là impl vừa điều phối vừa persist, test phải mock `save` của cả 3 repository. Interview phase 2
+  cần sinh bộ riêng thì tách trước, đừng copy đoạn này sang chỗ khác.
+- **`POST /study/sets/{setId}/redo` (spec §7.5) chưa có**: không controller/service/test; đã đánh dấu
+  deferred trong spec §7.5 + §9. **Đường thay thế đã chạy được (2026-11-28)**: `POST /study/generate` với
+  `setId` cho từng skill → `acquireFromStudy` cấp **cả bộ** đó (bỏ qua `questionsPerTopic`), bộ đã làm hết thì
+  cấp lại từ đầu, 0 call AI.
+  Chỉ cần endpoint riêng nếu muốn redo **không** tạo chương trình mới.
+- **Màn "user chọn bộ" (2026-11-28)**: `GET /study/subtopics`, `GET /study/question-sets`,
+  `POST /study/question-sets` + `setId` trong `POST /study/generate`. Quota `sets-per-subtopic` giờ đếm
+  **theo từng độ khó** (`countBySubtopicIdAndDifficulty`), `setCount` ở API subtopic vẫn đếm mọi độ khó.
+  Chưa có test HTTP-level (harness offline không chạy `@SpringBootTest`) ⇒ validate `@Valid` chỉ CI phủ.
+- **`study.question-pool` (`refill-batch`/`ceiling`) đã xoá khỏi `application.yml`** (2026-11-27): không
+  `@Value`/`@ConfigurationProperties` nào đọc (grep `refill`/`ceiling`/`questionPool` trong `src/main/java` = 0);
+  đây là tàn dư của thiết kế "pool" trước khi đổi tên sang `question-set`/`QuestionBankService`.
+- **Index `idx_question_pool_cell` giữ tên cũ**: đổi tên index phải thêm migration (Flyway đang bật, `baseline-version: 10`) trong khi
+  tên chỉ là chi tiết DB; chỉ đổi khi có migration khác chạm bảng `question`.
+- **15 class test `@Testcontainers` không chạy được trong harness offline**: `PersistenceTest`,
+  `LogoutWithdrawDeleteIntegrationTest`, `ChangePasswordIntegrationTest`, `TwoFactorIntegrationTest`,
+  `JobControllerIntegrationTest`, `JobModerationConsoleIntegrationTest`, `AdminUserControllerIntegrationTest`,
+  `AdminDashboardIntegrationTest`, `AdminSettingsIntegrationTest`, `AdminDataCompletionIntegrationTest`,
+  `AdminPermissionMatrixIntegrationTest`, `ApplicationWorkflowIntegrationTest`, `ApplicationScheduleIntegrationTest`,
+  `UserSessionAndAvatarIntegrationTest`, `AvatarInterviewApiIntegrationTest`. Toàn bộ IT của wave 003–012 nằm
+  trong nhóm này ⇒ chỉ được kiểm chứng bởi `mvn -B clean test` trên CI (ubuntu có Docker); xanh ở
+  `scripts/testcheck/run-*.ps1` **không** phủ chúng.
+- **Interview dùng chung bank, đổi D15/D26 (2026-11-30)**: `POST /api/v1/mock-interviews/prepare` →
+  `InterviewSeedServiceImpl` — JD → skill (`requiredSkills`, thiếu thì match `position_catalog`) →
+  `QuestionBankService.acquireForInterview` (ưu tiên bộ `scope = INTERVIEW`, thiếu dùng `STUDY`, cell trống mới sinh bộ
+  `INTERVIEW` và lưu lại) → `InterviewQuestionPlanner` cắt theo quota archetype của `InterviewStyle`
+  (BALANCED/TECHNICAL/PROBLEM_SOLVING).
+- **Seed đã nối vào phiên avatar (2026-11-30)**: `POST /api/v1/mock-interviews` nhận thêm `style`; khi `mode = AVATAR`
+  **và** có `style`, `MockInterviewServiceImpl.start` gọi `InterviewSeedService.prepare` **trước** transaction (AI 3–10s),
+  map `Seed.questionText` → `QuizQuestion` (options rỗng) rồi ghi `interview_session_questions` và trả `questions` +
+  `questionCount` = số câu thật. Bank lỗi → phiên **vẫn mở**, `questions` rỗng để AI service tự sinh. Còn mở: FE phải tự
+  forward `questions` sang `POST /api/v1/ai/session` (`SessionIn.questions`, tối đa 40); `app/interview_prompt.py` chưa có;
+  MOCK vẫn là trắc nghiệm (`correct_option_index` NOT NULL) nên không dùng câu ESSAY của bank.
+- **Interview không ghi `user_set_usage`, không rotation**: `acquireForInterview` lấy bộ đầu tiên theo `id` và không gọi
+  `markServed` ⇒ hai buổi liên tiếp cùng JD (cùng cell) nhận đúng cùng một bộ; muốn quay vòng phải nối
+  `QuestionSetRotationService` (cùng rủi ro với mục cooldown 15.1 của flow doc).
+- **`/mock-interviews/prepare` + nối seed chỉ có unit test**: `InterviewSeedServiceImplTest`, `InterviewQuestionPlannerTest`,
+  `MockInterviewServiceImplTest` (mock repository/`PlatformTransactionManager`, harness offline); `@Valid` của
+  `PrepareInterviewRequest`/`StartInterviewRequest` và 403 theo role chỉ CI (`@SpringBootTest`) phủ.
+- **`GET /` (`ViewController`) cố ý không ghi vào `api-inventory.csv`**: đối chiếu 2026-11-28, 166 dòng CSV khớp 100%
+  route còn lại (0 dòng thừa), chỉ `GET /` thiếu vì là view controller chết. `POST /mock-interviews/prepare` thêm
+  2026-11-30 thành dòng 167.
+- **Lỗi đang mở của luồng phỏng vấn (F1–F7)**: `docs/bug-report-2026-11-30-interview-flow.md` — ưu tiên F2-01
+  (câu nền > 2000 ký tự làm start 500), F2-02 (start không có `language`), F1-01 (MOCK đáp án đúng luôn option 0).
+
 ## Quyết định đã chốt (để khỏi hỏi lại)
 
 - Phạm vi: UI bám từng mockup Stitch, không tự thiết kế theo spec; luồng ứng viên làm trước.
