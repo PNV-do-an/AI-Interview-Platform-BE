@@ -2,16 +2,19 @@ package com.aiinterview.platform.controller.interview;
 
 import com.aiinterview.platform.common.response.ApiResponse;
 import com.aiinterview.platform.model.dto.request.InterviewEvaluationRequest;
+import com.aiinterview.platform.model.dto.request.PrepareInterviewRequest;
 import com.aiinterview.platform.model.dto.request.StartInterviewRequest;
 import com.aiinterview.platform.model.dto.request.SubmitAnswerRequest;
 import com.aiinterview.platform.model.dto.response.InterviewAnswerResponse;
 import com.aiinterview.platform.model.dto.response.InterviewReportResponse;
 import com.aiinterview.platform.model.dto.response.InterviewResultResponse;
 import com.aiinterview.platform.model.dto.response.InterviewSessionResponse;
+import com.aiinterview.platform.model.dto.response.InterviewSeedPlanResponse;
 import com.aiinterview.platform.model.entity.User;
 import com.aiinterview.platform.model.repository.UserRepository;
 import com.aiinterview.platform.security.utils.SecurityUtils;
 import com.aiinterview.platform.service.interview.MockInterviewService;
+import com.aiinterview.platform.service.interview.InterviewSeedService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -25,6 +28,7 @@ import org.springframework.web.bind.annotation.*;
 public class MockInterviewController {
 
     private final MockInterviewService mockInterviewService;
+    private final InterviewSeedService interviewSeedService;
     private final UserRepository userRepository;
 
     /** POST /api/v1/mock-interviews — start a MOCK, KNOWLEDGE or AVATAR session */
@@ -34,6 +38,19 @@ public class MockInterviewController {
             @Valid @RequestBody StartInterviewRequest request) {
         User candidate = SecurityUtils.getCurrentUser(userRepository);
         return ResponseEntity.ok(ApiResponse.success(mockInterviewService.start(candidate, request)));
+    }
+
+    /**
+     * POST /api/v1/mock-interviews/prepare — gom câu nền theo JD trước khi bắt đầu phiên.
+     * User chỉ chọn JD (không chọn skill); style chỉ đổi tỉ lệ archetype của buổi.
+     */
+    @PostMapping("/prepare")
+    @PreAuthorize("hasRole('USER')")
+    public ResponseEntity<ApiResponse<InterviewSeedPlanResponse>> prepare(
+            @Valid @RequestBody PrepareInterviewRequest request) {
+        User candidate = SecurityUtils.getCurrentUser(userRepository);
+        return ResponseEntity.ok(ApiResponse.success(
+                interviewSeedService.prepare(candidate.getId(), request)));
     }
 
     /** GET /api/v1/mock-interviews/my?page=0&size=10 — candidate's session history */

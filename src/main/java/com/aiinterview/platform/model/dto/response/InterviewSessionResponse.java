@@ -30,10 +30,10 @@ public class InterviewSessionResponse {
     private LocalDateTime completedAt;
 
     public static InterviewSessionResponse from(InterviewSession s, int answeredCount) {
-        // Phiên cũ trước khi có cột questionCount mang giá trị mặc định 5; với MOCK/KNOWLEDGE
-        // số câu thật luôn bằng danh sách câu hỏi đã sinh, nên lấy theo danh sách.
+        // Phiên cũ trước khi có cột questionCount mang giá trị mặc định 5; khi phiên đã có danh
+        // sách câu (MOCK/KNOWLEDGE sinh sẵn, AVATAR lấy câu nền từ bank) thì số câu thật là theo danh sách.
         int questionCount = s.getQuestionCount();
-        if (s.getMode() != InterviewMode.AVATAR && !s.getQuestions().isEmpty()) {
+        if (!s.getQuestions().isEmpty()) {
             questionCount = s.getQuestions().size();
         }
         if (questionCount <= 0) {

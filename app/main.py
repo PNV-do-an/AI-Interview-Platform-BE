@@ -37,6 +37,9 @@ class SessionIn(BaseModel):
     avatarSessionId: str = Field(min_length=1)
     # Số câu ứng viên chọn (3..10); thiếu thì dùng trần của service.
     questionCount: Optional[int] = Field(default=None, ge=3, le=10)
+    # Bộ câu nền BE lấy từ bank (JD + style). Có thì avatar đọc đúng các câu này thay vì tự
+    # sinh; None/rỗng = giữ đường cũ (LLM sinh dần trong phiên).
+    questions: Optional[list[str]] = Field(default=None, max_length=40)
 
 
 class QuestionIn(BaseModel):
@@ -131,9 +134,13 @@ def create_app(settings: Settings) -> FastAPI:
         cap = settings.max_turns
         if payload.questionCount is not None:
             cap = min(cap, payload.questionCount)
-        session = store.create(payload.jobTitle, payload.jdText, payload.avatarSessionId, cap)
-        log.info("Mở phiên AI %s (avatar %s, cap %s câu)", session.id,
-                 session.avatar_session_id, session.max_turns)
+        # Bộ câu nền của BE là trần thật khi có: phiên chỉ hỏi đúng bằng số câu đó.
+        seeds = [q.strip() for q in (payload.questions or []) if q and q.strip()]
+        if seeds:
+            cap = min(cap, len(seeds))
+        session = store.create(payload.jobTitle, payload.jdText, payload.avatarSessionId, cap, seeds)
+        log.info("Mở phiên AI %s (avatar %s, cap %s câu, seed %s)", session.id,
+                 session.avatar_session_id, session.max_turns, len(seeds))
         return {"sessionid": session.id, "maxTurns": session.max_turns,
                 "rubricVersion": settings.rubric_version}
 

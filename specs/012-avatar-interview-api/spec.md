@@ -57,15 +57,16 @@ BE chỉ làm đúng điều attachment mục 7 giao: *manage business data and 
 
 | Method | Path | Quyền | Kết quả |
 |---|---|---|---|
-| POST | `/api/v1/mock-interviews` | ROLE_USER | `mode=AVATAR` + `jobId` hợp lệ → session `IN_PROGRESS`, `questions` **rỗng** (chưa sinh trước), `currentQuestionIndex=0` |
+| POST | `/api/v1/mock-interviews` | ROLE_USER | `mode=AVATAR` + `jobId` hợp lệ → session `IN_PROGRESS`, `questions` **rỗng** (chưa sinh trước), `currentQuestionIndex=0`; gửi kèm `style` → `questions` là bộ câu nền lấy từ bank (xem cập nhật 2026-11-30) |
 | POST | `/api/v1/mock-interviews/{id}/answer` | chủ phiên | thể `AVATAR`: `{questionText, answerText, confirm, durationSec}` — `confirm=false` upsert bản nháp của lượt hiện tại, `confirm=true` chốt lượt và `currentQuestionIndex+1` |
 | GET | `/api/v1/mock-interviews/{id}` | chủ phiên | như hiện có, thêm `transcript`: mỗi lượt `{index, questionText, answerText, confirmed, durationSec, answeredAt}` |
 | POST | `/api/v1/mock-interviews/{id}/finish` | chủ phiên | như hiện có; phiên AVATAR được finish khi còn đang giữa chừng (không buộc trả lời hết); **tự tạo báo cáo rubric từ transcript và trả kèm trong `report`** |
 | POST | `/api/v1/mock-interviews/{id}/evaluation` | chủ phiên | tuỳ chọn: thay báo cáo tự động bằng rubric do AI service chấm, đúng một lần; hợp lệ → lưu báo cáo, BE tự tính điểm tổng |
 | GET | `/api/v1/mock-interviews/{id}/report` | chủ phiên | báo cáo đã lưu (tự động sau finish với AVATAR); chưa có → 404 "Chưa có báo cáo cho phiên phỏng vấn này" |
 
-`StartInterviewRequest` thêm nhánh: `mode=AVATAR` đòi `jobId`, bỏ qua `topic`; `questionCount` không
-dùng cho AVATAR (số lượt do hội thoại quyết định, không cố định trước).
+`StartInterviewRequest` thêm nhánh: `mode=AVATAR` đòi `jobId`, bỏ qua `topic`; `questionCount` (3..10) không
+quyết định số lượt — có `style` thì nó là **số câu mong muốn của bộ câu nền**, không có thì trần lượt do hội thoại
+quyết định (40).
 
 ## Ràng buộc
 
@@ -111,7 +112,7 @@ dùng cho AVATAR (số lượt do hội thoại quyết định, không cố đ�
 `AvatarInterviewApiIntegrationTest` theo pattern `UserSessionAndAvatarIntegrationTest` của 011
 (Testcontainers `mysql:8.0`, stack DB thật, không mock repository):
 
-1. start AVATAR thiếu `jobId` → 400; hợp lệ → `questions` rỗng, `status=IN_PROGRESS`.
+1. start AVATAR thiếu `jobId` → 400; hợp lệ (không gửi `style`) → `questions` rỗng, `status=IN_PROGRESS`.
 2. ba lần `confirm=false` cùng lượt → một dòng answer, `currentQuestionIndex` vẫn 0.
 3. `confirm=true` → index sang 1; confirm lại lượt 0 → 400.
 4. `questionText` 2001 ký tự → 400; `answerText` vượt trần → 400; cột không đổi.
@@ -156,6 +157,29 @@ tab sớm thì phiên `COMPLETED` không có báo cáo. Đổi sang:
 
 Điểm tổng vẫn do BE tính trung bình 5 chiều; `overallScore` của session AVATAR vẫn `null` để không
 kéo trung bình dashboard bằng một con số 0 giả — điểm thật nằm trong `interview_report`.
+
+## Cập nhật 2026-11-30 — bộ câu nền từ bank (thêm `style`, additive)
+
+Trước đây phiên AVATAR để AI service tự sinh câu trong phiên. Nay BE nhận thêm `style` để lấy câu nền từ ngân hàng
+câu hỏi theo JD:
+
+1. `StartInterviewRequest.style` (`BALANCED`/`TECHNICAL`/`PROBLEM_SOLVING`) là **tuỳ chọn**, chỉ có tác dụng với
+   `mode=AVATAR`. Có `style` → `MockInterviewServiceImpl.start` gọi `InterviewSeedService.prepare` (cùng JD +
+   `questionCount` + `style`) rồi lưu câu nền vào `interview_session_questions`; response trả `questions` +
+   `questionCount` = số câu thật.
+2. Không gửi `style` → hợp đồng cũ nguyên vẹn: `questions` rỗng, 0 dòng `interview_session_questions`, AI service tự
+   sinh câu. Vì vậy `AvatarInterviewApiIntegrationTest` case 1 (start không `style`) **không đổi**.
+3. Bank/AI lỗi khi lấy câu nền → log warn và vẫn mở phiên với `questions` rỗng; phần phụ trợ không được chặn buổi
+   phỏng vấn. Bước lấy câu nền chạy **ngoài** transaction (có thể gọi AI 3–10s); transaction chỉ bọc lúc ghi session
+   và map response (đọc `job` LAZY).
+4. `questionCount` trả về có thể **nhỏ hơn** số đã xin (bank thiếu câu ⇒ `served < requested`); client đọc
+   `questionCount`/`questions` thay vì giả định đúng số đã gửi.
+5. Ghi nhận + đánh giá không đổi: `/answer` → `/finish` (báo cáo tự động) hoặc `/evaluation` → `GET /report`.
+   Để avatar đọc đúng câu của bank, FE chuyển `questions` sang `POST /api/v1/ai/session` (`SessionIn.questions`) —
+   phần Python ngoài spec này nhưng đã hỗ trợ sẵn và coi bộ câu là trần lượt.
+
+Case bổ sung cho `AvatarInterviewApiIntegrationTest` khi CI chạy: start AVATAR + `style` → `questions` khác rỗng và
+`interview_session_questions` có đúng số dòng; start không `style` → vẫn 0 dòng.
 
 ## Out of scope
 
