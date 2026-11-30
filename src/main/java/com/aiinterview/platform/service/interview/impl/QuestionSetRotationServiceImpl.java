@@ -96,6 +96,14 @@ public class QuestionSetRotationServiceImpl implements QuestionSetRotationServic
     }
 
     @Override
+    public List<Long> prioritizedSetIds(String skillKey, DifficultyLevel difficulty, QuestionType type,
+                                        String language, Long userId) {
+        return prioritizedSets(skillKey, difficulty, type, language, userId).stream()
+                .map(QuestionSet::getId)
+                .toList();
+    }
+
+    @Override
     public void markServed(Long userId, List<Long> setIds) {
         if (userId == null || setIds == null || setIds.isEmpty()) {
             return;

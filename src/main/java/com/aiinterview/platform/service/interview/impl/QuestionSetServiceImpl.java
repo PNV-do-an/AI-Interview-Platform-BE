@@ -1,6 +1,7 @@
 package com.aiinterview.platform.service.interview.impl;
 
 import com.aiinterview.platform.common.exception.AIServiceException;
+import com.aiinterview.platform.common.exception.BadRequestException;
 import com.aiinterview.platform.common.util.QuestionContentKey;
 import com.aiinterview.platform.common.util.SkillKeys;
 import com.aiinterview.platform.model.dto.PendingSet;
@@ -59,13 +60,22 @@ public class QuestionSetServiceImpl implements QuestionSetService {
     @Override
     public PendingSet generate(SetGenerationContext ctx) {
         List<SkillSubtopic> adminSubtopics = activeAdminSubtopics(ctx.skillKey());
-        List<String> freeSlots = subtopicsUnderQuota(adminSubtopics);
+        SkillSubtopic requested = requestedSubtopic(ctx);
+        // User chọn subtopic thì chỉ subtopic đó là ứng viên; ngược lại AI chọn trong taxonomy admin.
+        List<SkillSubtopic> candidates = requested == null ? adminSubtopics : List.of(requested);
+        List<String> freeSlots = subtopicsUnderQuota(candidates, ctx.difficulty());
+        if (requested != null && freeSlots.isEmpty()) {
+            throw new BadRequestException("Subtopic '" + requested.getSubtopicKey() + "' đã đủ "
+                    + setsPerSubtopic + " bộ cho độ khó " + ctx.difficulty() + ". Hãy chọn subtopic khác");
+        }
 
-        // Chỉ gửi danh sách ràng buộc khi skill đã có taxonomy admin: lúc đó AI không được
-        // tự đặt nhãn mới (spec §7.3.1 bước 1).
+        // Chỉ gửi danh sách ràng buộc khi biết subtopic đích: lúc đó AI không được tự đặt
+        // nhãn mới (spec §7.3.1 bước 1).
         SetGeneration generation = aiQuestionService.generateSet(ctx.withConstraintConcepts(freeSlots));
 
-        SkillSubtopic subtopic = resolveSubtopic(ctx.skillKey(), generation.concept(), adminSubtopics, freeSlots);
+        SkillSubtopic subtopic = requested != null ? requested
+                : resolveSubtopic(ctx.skillKey(), generation.concept(), adminSubtopics, freeSlots,
+                        ctx.difficulty());
         QuestionSet set = buildSet(ctx, generation.theme(), subtopic);
         List<Question> questions = buildQuestions(ctx, set, generation);
 
@@ -93,12 +103,33 @@ public class QuestionSetServiceImpl implements QuestionSetService {
                 .toList();
     }
 
-    /** Subtopic admin chưa đủ {@code sets-per-subtopic} bộ — ứng viên AI được phép chọn. */
-    private List<String> subtopicsUnderQuota(List<SkillSubtopic> adminSubtopics) {
+    /** Subtopic admin chưa đủ {@code sets-per-subtopic} bộ **trong cùng độ khó** — ứng viên AI được chọn. */
+    private List<String> subtopicsUnderQuota(List<SkillSubtopic> adminSubtopics, DifficultyLevel difficulty) {
         return adminSubtopics.stream()
-                .filter(subtopic -> questionSetRepository.countBySubtopicId(subtopic.getId()) < setsPerSubtopic)
+                .filter(subtopic -> questionSetRepository.countBySubtopicIdAndDifficulty(
+                        subtopic.getId(), difficulty) < setsPerSubtopic)
                 .map(SkillSubtopic::getSubtopicKey)
                 .toList();
+    }
+
+    /**
+     * Subtopic user chỉ định khi tự tạo bộ. Không có trong taxonomy của skill, hoặc đã ngừng dùng
+     * thì trả 400 — không tự tạo nhãn mới, vì đó là đường sinh ra cell phân mảnh.
+     */
+    private SkillSubtopic requestedSubtopic(SetGenerationContext ctx) {
+        String raw = ctx.requestedSubtopicKey();
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String subtopicKey = SkillKeys.normalize(raw);
+        SkillSubtopic subtopic = skillSubtopicRepository
+                .findBySkillKeyAndSubtopicKey(ctx.skillKey(), subtopicKey)
+                .orElseThrow(() -> new BadRequestException(
+                        "Kỹ năng này không có subtopic '" + raw + "'"));
+        if (subtopic.getStatus() != SubtopicStatus.ACTIVE) {
+            throw new BadRequestException("Subtopic '" + raw + "' đã ngừng sử dụng");
+        }
+        return subtopic;
     }
 
     /**
@@ -109,9 +140,10 @@ public class QuestionSetServiceImpl implements QuestionSetService {
      * nhãn AI, trùng key đã có thì tái dùng row, chưa có mới tạo row AI_SUGGESTED (chưa persist).</p>
      */
     private SkillSubtopic resolveSubtopic(String skillKey, String aiConcept,
-                                          List<SkillSubtopic> adminSubtopics, List<String> freeSlots) {
+                                          List<SkillSubtopic> adminSubtopics, List<String> freeSlots,
+                                          DifficultyLevel difficulty) {
         if (!adminSubtopics.isEmpty()) {
-            return resolveAdminSubtopic(aiConcept, adminSubtopics, freeSlots);
+            return resolveAdminSubtopic(aiConcept, adminSubtopics, freeSlots, difficulty);
         }
 
         String conceptKey = SkillKeys.normalize(aiConcept);
@@ -130,7 +162,7 @@ public class QuestionSetServiceImpl implements QuestionSetService {
     }
 
     private SkillSubtopic resolveAdminSubtopic(String aiConcept, List<SkillSubtopic> adminSubtopics,
-                                               List<String> freeSlots) {
+                                               List<String> freeSlots, DifficultyLevel difficulty) {
         String conceptKey = SkillKeys.normalize(aiConcept);
         Optional<SkillSubtopic> chosen = adminSubtopics.stream()
                 .filter(subtopic -> freeSlots.isEmpty() || freeSlots.contains(subtopic.getSubtopicKey()))
@@ -154,7 +186,8 @@ public class QuestionSetServiceImpl implements QuestionSetService {
         log.warn("Mọi subtopic admin của skill đã đủ {} bộ — gắn bộ mới vào subtopic ít bộ nhất", setsPerSubtopic);
         return adminSubtopics.stream()
                 .min(Comparator.comparingLong((SkillSubtopic subtopic) ->
-                                questionSetRepository.countBySubtopicId(subtopic.getId()))
+                                questionSetRepository.countBySubtopicIdAndDifficulty(
+                                        subtopic.getId(), difficulty))
                         .thenComparing(SkillSubtopic::getSortOrder))
                 .orElseThrow(() -> new AIServiceException("Không còn subtopic admin khả dụng"));
     }

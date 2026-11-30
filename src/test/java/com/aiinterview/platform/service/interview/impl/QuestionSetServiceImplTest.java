@@ -1,5 +1,6 @@
 package com.aiinterview.platform.service.interview.impl;
 
+import com.aiinterview.platform.common.exception.BadRequestException;
 import com.aiinterview.platform.model.dto.PendingSet;
 import com.aiinterview.platform.model.dto.SetGeneration;
 import com.aiinterview.platform.model.dto.SetGenerationContext;
@@ -26,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -68,6 +70,13 @@ class QuestionSetServiceImplTest {
         return new SetGenerationContext("docker", "Docker", DifficultyLevel.BEGINNER, QuestionType.ESSAY,
                 "en", QuestionSetScope.STUDY, targetSize, List.of(), List.of(), List.of(), List.of(),
                 Map.of(QuestionArchetype.DEFINITION, 2, QuestionArchetype.SCENARIO, 2));
+    }
+
+    /** Ngữ cảnh của form "user tự tạo bộ": user chọn sẵn subtopic và chủ đề. */
+    private SetGenerationContext requestedContext(String subtopicKey, String focus) {
+        return new SetGenerationContext("docker", "Docker", DifficultyLevel.BEGINNER, QuestionType.ESSAY,
+                "en", QuestionSetScope.STUDY, 10, List.of(), List.of(), List.of(), List.of(),
+                Map.of(), subtopicKey, focus);
     }
 
     private SetGeneration.GeneratedQuestion question(String text, String archetype) {
@@ -128,7 +137,7 @@ class QuestionSetServiceImplTest {
                 .source(SubtopicSource.ADMIN).status(SubtopicStatus.ACTIVE).sortOrder(0).build();
         when(skillSubtopicRepository.findBySkillKeyAndStatusOrderBySortOrderAscIdAsc(anyString(), any()))
                 .thenReturn(List.of(admin));
-        when(questionSetRepository.countBySubtopicId(7L)).thenReturn(0L);
+        when(questionSetRepository.countBySubtopicIdAndDifficulty(7L, DifficultyLevel.BEGINNER)).thenReturn(0L);
         when(aiQuestionService.generateSet(any())).thenReturn(new SetGeneration("container network setup", "networking",
                 List.of(question("What is a bridge network?", "DEFINITION"))));
 
@@ -172,5 +181,45 @@ class QuestionSetServiceImplTest {
 
         // Assert: unique (skill_key, content_key) sẽ làm cả lô insert fail, nên bỏ câu trùng tại đây
         assertThat(result.questions()).hasSize(1);
+    }
+
+    @Test
+    void usesTheSubtopicPickedByTheUser() {
+        // Arrange: user chọn subtopic "volumes", skill chưa có taxonomy admin
+        SkillSubtopic volumes = SkillSubtopic.builder()
+                .id(9L).skillKey("docker").subtopicKey("volumes").subtopicName("Docker volumes")
+                .source(SubtopicSource.AI_SUGGESTED).status(SubtopicStatus.ACTIVE).sortOrder(0).build();
+        when(skillSubtopicRepository.findBySkillKeyAndSubtopicKey("docker", "volumes"))
+                .thenReturn(Optional.of(volumes));
+        when(questionSetRepository.countBySubtopicIdAndDifficulty(9L, DifficultyLevel.BEGINNER)).thenReturn(0L);
+        when(aiQuestionService.generateSet(any())).thenReturn(new SetGeneration("local dev setup", "AI label",
+                List.of(question("How do you mount a named volume?", "DEFINITION"))));
+
+        // Act
+        PendingSet result = service.generate(requestedContext("volumes", "debug volume mount"));
+
+        // Assert: gắn đúng subtopic user chọn, AI bị khoá vào đúng nhãn đó chứ không đổi nhãn
+        assertThat(result.set().getSubtopic()).isSameAs(volumes);
+        ArgumentCaptor<SetGenerationContext> captor = ArgumentCaptor.forClass(SetGenerationContext.class);
+        verify(aiQuestionService).generateSet(captor.capture());
+        assertThat(captor.getValue().constraintConcepts()).containsExactly("volumes");
+        assertThat(captor.getValue().requestedTheme()).isEqualTo("debug volume mount");
+    }
+
+    @Test
+    void rejectsThePickedSubtopicWhenItAlreadyHasASetForThisDifficulty() {
+        // Arrange: subtopic "volumes" đã có 1 bộ BEGINNER, quota sets-per-subtopic = 1
+        SkillSubtopic volumes = SkillSubtopic.builder()
+                .id(9L).skillKey("docker").subtopicKey("volumes").subtopicName("Docker volumes")
+                .source(SubtopicSource.ADMIN).status(SubtopicStatus.ACTIVE).sortOrder(0).build();
+        when(skillSubtopicRepository.findBySkillKeyAndSubtopicKey("docker", "volumes"))
+                .thenReturn(Optional.of(volumes));
+        when(questionSetRepository.countBySubtopicIdAndDifficulty(9L, DifficultyLevel.BEGINNER)).thenReturn(1L);
+
+        // Act + Assert: báo lỗi rõ ràng thay vì sinh thêm bộ trùng subtopic
+        assertThatThrownBy(() -> service.generate(requestedContext("volumes", null)))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("volumes");
+        verify(aiQuestionService, never()).generateSet(any());
     }
 }

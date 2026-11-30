@@ -380,6 +380,7 @@ public class AIQuestionServiceImpl implements AIQuestionService {
                 - Put that context in the root field "theme", written in the same language as the questions.
                 - Every question must be answerable inside that context.
                 {{theme_exclusions}}
+                {{requested_theme}}
 
                 ## archetype_quota
                 Produce exactly {{count}} questions with this distribution:
@@ -430,6 +431,7 @@ public class AIQuestionServiceImpl implements AIQuestionService {
                 .replace("{{scope}}", ctx.scope() == null ? "STUDY" : ctx.scope().name())
                 .replace("{{count}}", String.valueOf(ctx.targetSize()))
                 .replace("{{theme_exclusions}}", themeExclusions(ctx))
+                .replace("{{requested_theme}}", requestedThemeBlock(ctx))
                 .replace("{{quota}}", quotaBlock(ctx))
                 .replace("{{exclusions}}", exclusionsBlock(ctx))
                 .replace("{{coverage}}", coverageBlock(ctx))
@@ -442,6 +444,19 @@ public class AIQuestionServiceImpl implements AIQuestionService {
             return "- No theme has been used in this cell yet.";
         }
         return "- Do NOT reuse these themes already used in this cell: " + String.join(" | ", ctx.existingThemes());
+    }
+
+    /**
+     * Khối chủ đề do user yêu cầu khi tự tạo bộ. Rỗng khi user không nhập gì — lúc đó AI tự chọn
+     * theme như luồng topUp, nên không được chèn dòng trống vào prompt.
+     */
+    private String requestedThemeBlock(SetGenerationContext ctx) {
+        if (ctx.requestedTheme() == null || ctx.requestedTheme().isBlank()) {
+            return "";
+        }
+        return "- REQUIRED context from the learner: \"" + ctx.requestedTheme().trim()
+                + "\". The root \"theme\" MUST be this context, translated to the question language;"
+                + " do not pick a different one.";
     }
 
     private String quotaBlock(SetGenerationContext ctx) {

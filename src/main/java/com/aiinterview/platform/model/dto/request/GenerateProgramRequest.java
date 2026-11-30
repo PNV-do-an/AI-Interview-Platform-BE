@@ -35,5 +35,12 @@ public class GenerateProgramRequest {
 
         @NotNull(message = "Phải chọn độ khó cho từng kỹ năng")
         private DifficultyLevel difficulty;
+
+        /**
+         * Bộ user chọn ở màn {@code GET /study/question-sets}. Null = để hệ thống tự chọn bộ
+         * theo rotation như trước; có giá trị thì cấp đúng bộ đó và không gọi AI
+         * (bộ đã làm hết thì học lại từ đầu).
+         */
+        private Long setId;
     }
 }

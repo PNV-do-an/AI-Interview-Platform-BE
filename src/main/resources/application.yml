@@ -132,6 +132,8 @@ interview:
     beginner: 20
     intermediate: 50
     advanced: 30
+  # Ngôn ngữ câu hỏi phỏng vấn khi request không chỉ định; dùng chung cell với bank.
+  question-language: en
 
 # Study Program
 study:
@@ -162,7 +164,3 @@ study:
       DEBUGGING: 1
       TRADE_OFF: 1
       SCENARIO: 2
-  # Question pool: chi goi AI cho phan con thieu, moi lan sinh them mot batch
-  question-pool:
-    refill-batch: 20
-    ceiling: 200

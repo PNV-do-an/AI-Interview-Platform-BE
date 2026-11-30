@@ -131,9 +131,12 @@ public class StudyProgramServiceImpl implements StudyProgramService {
     private StudyTopic createTopic(User user, StudyProgram program, SkillPlan plan, int order,
                                    int perTopic, String position) {
         // Mốc 1 + 2: chọn câu trong cell, chỉ gọi AI khi cell còn chỗ — KHÔNG giữ TX ở bước này.
-        AcquireResult acquired = questionBankService.acquire(
-                position, plan.skillName(), plan.difficulty(),
-                QuestionType.ESSAY, questionLanguage, perTopic, user.getId());
+        // User chọn bộ: cấp cả bộ đó (bỏ qua questionsPerTopic), không gọi AI, không bù bộ khác.
+        AcquireResult acquired = plan.setId() == null
+                ? questionBankService.acquire(position, plan.skillName(), plan.difficulty(),
+                        QuestionType.ESSAY, questionLanguage, perTopic, user.getId())
+                : questionBankService.acquireFromStudy(position, plan.skillName(), plan.difficulty(),
+                        QuestionType.ESSAY, questionLanguage, plan.setId(), user.getId());
 
         QuestionSet set = acquired.setId() == null
                 ? null
@@ -487,9 +490,10 @@ public class StudyProgramServiceImpl implements StudyProgramService {
             }
             DifficultyLevel difficulty = selection.getDifficulty() == null
                     ? DifficultyLevel.INTERMEDIATE : selection.getDifficulty();
-            merged.merge(skillKey, new SkillPlan(skillName, difficulty),
+            merged.merge(skillKey, new SkillPlan(skillName, difficulty, selection.getSetId()),
                     (current, candidate) -> new SkillPlan(current.skillName(),
-                            higherDifficulty(current.difficulty(), candidate.difficulty())));
+                            higherDifficulty(current.difficulty(), candidate.difficulty()),
+                            current.setId() == null ? candidate.setId() : current.setId()));
         }
         if (merged.isEmpty()) {
             throw new BadRequestException("Tên kỹ năng không hợp lệ");
@@ -563,7 +567,8 @@ public class StudyProgramServiceImpl implements StudyProgramService {
         }
     }
 
-    private record SkillPlan(String skillName, DifficultyLevel difficulty) {
+    // setId null = hệ thống tự chọn bộ; có giá trị = cấp đúng bộ user chọn ở màn danh sách.
+    private record SkillPlan(String skillName, DifficultyLevel difficulty, Long setId) {
     }
 
     // Dữ liệu cần để chấm một câu, đọc trong TX ngắn rồi dùng ngoài TX.

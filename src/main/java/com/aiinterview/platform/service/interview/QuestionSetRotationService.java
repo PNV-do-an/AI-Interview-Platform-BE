@@ -27,6 +27,13 @@ public interface QuestionSetRotationService {
     long usableSetCount(String skillKey, DifficultyLevel difficulty, QuestionType type, String language);
 
     /**
+     * Id các bộ của cell theo đúng thứ tự ưu tiên của {@link #select} — dùng cho màn "user chọn bộ"
+     * để danh sách hiển thị cùng thứ tự với bộ mà hệ thống sẽ cấp.
+     */
+    List<Long> prioritizedSetIds(String skillKey, DifficultyLevel difficulty, QuestionType type,
+                                 String language, Long userId);
+
+    /**
      * Ghi dấu đã cấp: tăng {@code use_count}, đặt {@code last_used_at = now},
      * {@code available_at = null} (đang làm dở). Chỉ tính lại cooldown khi topic hoàn thành (§4.7).
      */

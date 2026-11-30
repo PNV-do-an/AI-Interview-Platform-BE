@@ -30,6 +30,12 @@ public interface QuestionSetRepository extends JpaRepository<QuestionSet, Long> 
 
     long countBySubtopicId(Long subtopicId);
 
+    /**
+     * Số bộ của subtopic **trong một độ khó** — quota {@code sets-per-subtopic} tính theo
+     * từng độ khó, nhờ vậy cùng một subtopic có được bộ EASY và bộ INTERMEDIATE.
+     */
+    long countBySubtopicIdAndDifficulty(Long subtopicId, DifficultyLevel difficulty);
+
     /** Bộ đang trỏ vào subtopic — đầu vào của gộp nhãn (spec §7.9). */
     List<QuestionSet> findBySubtopicId(Long subtopicId);
 

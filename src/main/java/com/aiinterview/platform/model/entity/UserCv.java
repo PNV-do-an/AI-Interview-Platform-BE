@@ -49,10 +49,14 @@ public class UserCv {
     private String targetPosition;
 
     /**
-     * Vị trí đích chọn từ position_catalog trước khi upload.
-     * Lưu id thường (không @ManyToOne) vì {@code open-in-view = false} và {@code getCv()} đọc
-     * ngoài transaction: một quan hệ lazy sẽ nổ LazyInitializationException khi serialize.
-     * Giá trị vẫn được validate với catalog lúc ghi (xem CvServiceImpl#resolveTargetPosition).
+     * Vị trí đích chọn từ position_catalog trước khi upload; giá trị được validate với catalog lúc ghi
+     * (CvServiceImpl#resolveTargetPosition) chứ không ràng buộc bằng FK cứng.
+     *
+     * <p>Lưu id thường thay vì {@code @ManyToOne} vì {@code getCv()} (CvServiceImpl:106) **không** có
+     * {@code @Transactional} còn {@code spring.jpa.open-in-view: false}: entity repository trả về đã detached,
+     * nên đọc association lazy trong {@code toResponse} sẽ ném {@code LazyInitializationException}. Nếu để
+     * {@code @ManyToOne} mặc định EAGER thì mỗi lần đọc CV lại join thêm bảng chỉ để lấy id/title, và tiêu đề
+     * hiển thị đã có sẵn ở cột {@code target_position}.</p>
      */
     @Column(name = "target_position_id")
     private Long targetPositionId;
