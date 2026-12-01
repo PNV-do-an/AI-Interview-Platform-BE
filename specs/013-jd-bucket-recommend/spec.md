@@ -21,7 +21,7 @@ dùng để không phải so lại phần chung cho từng JD. Nó **không đư
 |---|---|
 | D-1 | Lưu 1 dòng/JD: `jd_skill_set(jd_id UNIQUE, need_have JSON, good_to_have JSON)`; `good_to_have = []` chính là `NOTHING` |
 | D-2 | CHUNG tính lúc đọc bằng phép giao set trên NEED HAVE của các JD cùng nhóm; không có bảng/cột/timer |
-| D-3 | Nhóm = `positionKey + level`; nếu nhóm < 2 JD thì bỏ level (chỉ `positionKey`); vẫn < 2 thì toàn bộ NEED HAVE là RIÊNG |
+| D-3 | Nhóm = `positionKey + level`; nếu nhóm < 2 JD thì bỏ level (chỉ `positionKey`); vẫn < 2 thì toàn bộ NEED HAVE là RIÊNG. `positionKey` lấy từ `position_catalog.slug`; JD chưa gán vị trí chuẩn ⇒ `"_"`, không fallback chuỗi `position` tự do; JD chưa có `jd_skill_set` (fallback `requiredSkills`) không tham gia phép giao CHUNG |
 | D-4 | Trọng số: NEED HAVE (chung = riêng) **3**, GOOD TO HAVE **1**, cấu hình `app.jd-match.weights.*` |
 | D-5 | Không lọc theo NEED HAVE, không lọc theo level — chỉ xếp hạng |
 | D-6 | CV chưa có kỹ năng ⇒ `400 "Hãy Scan CV trước"` (khác luồng cũ trả `200 + []`, có chủ đích) |

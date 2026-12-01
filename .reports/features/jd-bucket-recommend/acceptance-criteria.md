@@ -49,6 +49,14 @@
   lưu đúng vị trí chọn từ dropdown; Given STAFF gửi kèm `status = DRAFT` Then JD lưu đúng `DRAFT`.
 - **AC-06** Given STAFF gọi `POST /api/v1/admin/jobs/import/topcv/auto` Then được phép (không còn ADMIN-only);
   JD import về chưa có `jd_skill_set` ⇒ response có cảnh báo "cần bổ sung bộ kỹ năng".
+- **AC-31** Given JD `42` do STAFF A đăng, STAFF B gọi `PUT /api/v1/admin/jds/42` Then `403`
+  (`"Bạn chỉ sửa được JD do mình đăng"`); Given ADMIN gọi cùng request Then `200` (sửa được mọi JD).
+- **AC-32** Given STAFF tạo JD qua `POST /api/v1/admin/jds` Then JD có `aiSafetyScore` khác null và có
+  đúng 1 `job_moderation_records` với `action = APPROVED`, `actorRole = STAFF`; response có
+  `moderation.checks[]` (mỗi phần tử `key`, `label`, `passed`, `note`) và `moderation.safetyScore` khớp
+  `aiSafetyScore`. `status` vẫn `OPEN` — không phát sinh vòng duyệt.
+- **AC-33** Given `title` hoặc `description` chứa `<script>alert(1)</script>` Then nội dung lưu vào DB
+  không còn thẻ/nội dung script (đã strip trước khi ghi), tên kỹ năng cũng được strip tương tự.
 
 ### B. Dropdown vị trí / level
 
@@ -65,7 +73,9 @@
 - **AC-10** Given 4 JD cùng nhóm, 3 JD có `docker`, 1 JD không Then `docker` là RIÊNG ở 3 JD (75% không đủ).
 - **AC-11** Given nhóm chỉ 1 JD Then CHUNG rỗng, toàn bộ NEED HAVE là RIÊNG.
 - **AC-12** Given nhóm `positionId` có 1 JD ở Middle và 1 JD ở Senior Then nhóm theo `position+level` < 2
-  ⇒ fallback nhóm `position` và vẫn tính được CHUNG giữa 2 JD đó.
+  ⇒ fallback nhóm `position` và vẫn tính được CHUNG giữa 2 JD đó. `positionKey` chỉ lấy từ
+  `position_catalog.slug`; JD chưa gán `positionId` ⇒ `"_"` và toàn bộ NEED HAVE là RIÊNG (không dùng
+  chuỗi `position` tự do để gom nhóm).
 - **AC-13** Given đang có CHUNG gồm `java`, Thêm 1 JD mới cùng nhóm không có `java` When đọc lại ngay
   Then `java` thành RIÊNG ở mọi JD của nhóm (không cần job định kỳ, không có dữ liệu cũ).
 - **AC-14** Given JD bị `CLOSED` Then nó ra khỏi nhóm và CHUNG được tính lại ngay trong request đó.
@@ -73,7 +83,7 @@
 ### D. Điểm số
 
 - **AC-15** Given NEED HAVE 1 khớp/1 không khớp, GOOD TO HAVE 1 khớp
-  Then `score = round(100 × (3+1)/(3+3+1)) = 57`.
+  Then `score = 100 × (3+1)/(3+3+1) = 57.1` (làm tròn 1 chữ số thập phân).
 - **AC-16** Given JD có `needHave` rỗng (dữ liệu cũ, `requiredSkills` cũng rỗng)
   Then `score = null`, JD xếp cuối, không 500, `meetsAllNeedHave = true`, `buckets` rỗng.
 - **AC-17** Given JD cũ chưa có `jd_skill_set` nhưng có `requiredSkills = "Java, Spring Boot"`
