@@ -29,6 +29,7 @@ $sources = @(
   "$root/service/infra/impl/EmailServiceImplGmailTest.java",
   "$root/model/dto/request/RegisterRequestValidationTest.java",
   "$root/service/job/impl/JdSkillSetServiceImplTest.java",
+  "$root/service/job/impl/JdMatchServiceImplTest.java",
   "$root/service/job/impl/PositionOptionServiceImplTest.java",
   "$root/service/admin/impl/AdminJdServiceImplTest.java"
 )
@@ -59,6 +60,7 @@ $tests = @(
   'com.aiinterview.platform.service.infra.impl.EmailServiceImplGmailTest',
   'com.aiinterview.platform.model.dto.request.RegisterRequestValidationTest',
   'com.aiinterview.platform.service.job.impl.JdSkillSetServiceImplTest',
+  'com.aiinterview.platform.service.job.impl.JdMatchServiceImplTest',
   'com.aiinterview.platform.service.job.impl.PositionOptionServiceImplTest',
   'com.aiinterview.platform.service.admin.impl.AdminJdServiceImplTest'
 )
