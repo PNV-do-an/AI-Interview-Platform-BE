@@ -92,4 +92,31 @@ class PositionOptionServiceImplTest {
         verify(positionCatalogRepository).search(eq("back"), eq(true), captor.capture());
         assertThat(captor.getValue().getPageSize()).isEqualTo(1);
     }
+
+    @Test
+    void optionsEscapesLikeWildcardsInSearchTerm() {
+        // Arrange: người dùng gõ đúng ký tự đại diện của LIKE — nếu không escape thì thành quét cả bảng
+        when(positionCatalogRepository.search(eq("100\\%\\_done\\\\"), eq(true), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        // Act
+        service.options("  100%_done\\  ", 20);
+
+        // Assert: \\ → \\\\, % → \\%, _ → \\_ trước khi đưa vào câu truy vấn
+        verify(positionCatalogRepository).search(eq("100\\%\\_done\\\\"), eq(true), any(Pageable.class));
+    }
+
+    @Test
+    void optionsTruncatesSearchTermTo100Characters() {
+        // Arrange: chuỗi tìm kiếm dài bất thường (dán nhầm) không được đẩy nguyên vào LIKE
+        String longQuery = "a".repeat(150);
+        when(positionCatalogRepository.search(eq("a".repeat(100)), eq(true), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        // Act
+        service.options(longQuery, 20);
+
+        // Assert: chỉ 100 ký tự đầu được dùng làm từ khóa
+        verify(positionCatalogRepository).search(eq("a".repeat(100)), eq(true), any(Pageable.class));
+    }
 }
