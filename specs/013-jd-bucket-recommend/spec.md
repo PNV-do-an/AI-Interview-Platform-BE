@@ -1,97 +1,107 @@
-# Feature Specification: Gợi ý JD theo bucket NEED HAVE / GOOD TO HAVE
+# Feature Specification: Gợi ý JD theo NEED HAVE / GOOD TO HAVE (v2)
 
-**Created**: 2026-12-01 · **Status**: Draft (chờ chốt Clarify) · **Input**: sơ đồ luồng
-"JD catalog → Scan CV → Recommend suitable JD" (ảnh người dùng gửi 2026-12-01) + code
-`PositionRecommendationService` hiện tại.
+**Created**: 2026-12-01 · **Status**: Draft v2 (đã sửa theo trao đổi 2026-12-01) · **Input**: sơ đồ
+"JD catalog → Scan CV → Recommend suitable JD" + chốt của người dùng về mô hình lưu trữ và luồng nhập JD.
 
 ## Bối cảnh
 
-Luồng đang code so khớp **vị trí trong catalog** (`position_catalog` + `position_required_skill`,
-danh sách kỹ năng phẳng, mọi kỹ năng 1 điểm) với kỹ năng trong CV. Thiết kế ban đầu khác ở ba điểm:
+Luồng cũ so **vị trí seed** (`position_catalog` + `position_required_skill`, danh sách kỹ năng phẳng,
+mỗi kỹ năng 1 điểm) với kỹ năng trong CV. Thiết kế đúng phải so **JD thật** (`job_descriptions` đang
+`OPEN`) với CV, với yêu cầu của JD do **STAFF nhập thành 2 phần**:
 
-1. Đơn vị so khớp là **JD thật của thị trường** (JD công ty A – Middle BE, JD công ty B – Senior BE…),
-   catalog vị trí chỉ là từ điển chuẩn hoá.
-2. Yêu cầu của mỗi JD được chia thành 3 nhóm có trọng số khác nhau:
-   **NEED HAVE – CHUNG**, **NEED HAVE – RIÊNG**, **GOOD TO HAVE** (có thể có).
-3. **GOOD TO HAVE là định danh của JD**: hai JD cùng NEED HAVE nhưng khác GOOD TO HAVE là hai JD
-   khác nhau; JD không có yêu cầu đặc biệt ⇒ GOOD TO HAVE = `NOTHING`. Kết quả gợi ý được chọn/nhóm
-   theo khoá này, không chỉ theo % khớp.
+- **NEED HAVE** — bắt buộc. Hệ thống tự tách tiếp thành CHUNG / RIÊNG.
+- **GOOD TO HAVE** — có thể có (nice to have); rỗng nghĩa là JD "không có yêu cầu đặc biệt".
+
+`NEED HAVE – CHUNG` không phải dữ liệu nhập tay mà là **kỹ năng có mặt ở 100% JD cùng nhóm vị trí**,
+dùng để không phải so lại phần chung cho từng JD. Nó **không được lưu vào DB**, tính lại mỗi lần đọc.
+
+## Quyết định đã chốt
+
+| # | Quyết định |
+|---|---|
+| D-1 | Lưu 1 dòng/JD: `jd_skill_set(jd_id UNIQUE, need_have JSON, good_to_have JSON)`; `good_to_have = []` chính là `NOTHING` |
+| D-2 | CHUNG tính lúc đọc bằng phép giao set trên NEED HAVE của các JD cùng nhóm; không có bảng/cột/timer |
+| D-3 | Nhóm = `positionKey + level`; nếu nhóm < 2 JD thì bỏ level (chỉ `positionKey`); vẫn < 2 thì toàn bộ NEED HAVE là RIÊNG |
+| D-4 | Trọng số: NEED HAVE (chung = riêng) **3**, GOOD TO HAVE **1**, cấu hình `app.jd-match.weights.*` |
+| D-5 | Không lọc theo NEED HAVE, không lọc theo level — chỉ xếp hạng |
+| D-6 | CV chưa có kỹ năng ⇒ `400 "Hãy Scan CV trước"` (khác luồng cũ trả `200 + []`, có chủ đích) |
+| D-7 | `/positions/recommendations` + `/{id}/match` deprecated; `/positions/market` giữ |
+| D-8 | STAFF nhập JD qua API mới `POST/PUT /api/v1/admin/jds`; import TopCV/ITviec mở thêm cho STAFF |
+| D-9 | Vị trí + level nhập bằng **dropdown** từ danh mục chuẩn (`GET /api/v1/positions/options`) |
+| D-10 | `job_descriptions.position_catalog_id BIGINT NULL` là liên kết tới danh mục (vị trí là thuộc tính của JD); cột `position` (chuỗi) giữ nguyên cho FE cũ |
+| D-11 | JD do STAFF tạo có `status = OPEN` ngay (giống import hiện tại), không qua vòng duyệt; request được phép gửi `status`; `employer` = STAFF đang đăng nhập (tiền lệ `TopCvImportServiceImpl`) |
 
 ## User Stories
 
-**US-01** Candidate đã Scan CV: hệ thống trả danh sách JD đang mở, xếp theo điểm có trọng số theo
-bucket, mỗi JD nêu rõ kỹ năng đã đáp ứng / còn thiếu theo từng bucket.
+**US-01** Candidate đã Scan CV nhận danh sách JD `OPEN` xếp theo độ khớp có trọng số, mỗi JD nêu rõ
+kỹ năng bắt buộc còn thiếu và kỹ năng "có thể có" đã trùng.
 
-**US-02** Candidate chọn một vị trí muốn ứng tuyển: xem được "vì sao JD này khớp" — bucket NEED HAVE
-CHUNG đạt bao nhiêu, thiếu bao nhiêu, GOOD TO HAVE trùng gì.
+**US-02** JD không có yêu cầu đặc biệt (`good_to_have = []`) vẫn được gợi ý, định danh `NOTHING`.
 
-**US-03** JD không có yêu cầu đặc biệt vẫn được gợi ý bình thường, định danh `goodToHaveKey = NOTHING`,
-không bị coi là dữ liệu lỗi.
+**US-03** Bật `group=true` để danh sách đa dạng theo định danh `goodToHaveKey + position`.
 
-**US-04** Employer/admin tạo hoặc sửa JD: yêu cầu bucket được sinh lại tự động khi nội dung JD đổi,
-không cần nhập tay từng dòng.
+**US-04** JD thiếu NEED HAVE hoặc lệch level vẫn hiển thị kèm cờ cảnh báo, chỉ tụt hạng.
+
+**US-05** STAFF tạo/sửa JD với 2 bộ kỹ năng, vị trí và level chọn từ danh mục.
+
+**US-06** STAFF cào JD từ TopCV/ITviec rồi bổ sung 2 bộ kỹ năng cho JD đó.
 
 ## Functional Requirements
 
-- **FR-001** Bảng mới `jd_requirement(jd_id FK job_descriptions, bucket ENUM('NEED_HAVE_COMMON',
-  'NEED_HAVE_SPECIFIC','GOOD_TO_HAVE'), skill_name, skill_key, weight INT NULL)`; unique
-  `(jd_id, bucket, skill_key)`. Viết bằng migration `V14__jd_requirement.sql` (Flyway đang bật,
-  `ddl-auto: validate` — không dựa vào ddl-auto).
-- **FR-002** Sinh yêu cầu bucket từ dữ liệu sẵn có của JD, **tất định, không gọi AI**:
-  `requiredSkills` (comma-string) là nguồn chính, so khớp bằng khóa đã chuẩn hoá
-  (`SkillMatcher.normalize` — dùng lại phần normalize có sẵn, không tự viết lại).
-  - **NEED HAVE – CHUNG** = kỹ năng xuất hiện ở **100% JD** trong cùng nhóm vị trí (JD có `position`
-    chuẩn hoá bằng nhau). Không dùng ngưỡng phần trăm: 9/10 JD có kỹ năng đó thì nó vẫn là RIÊNG,
-    vì còn 1 JD không yêu cầu.
-  - **NEED HAVE – RIÊNG** = kỹ năng còn lại của chính JD đó.
-  - **GOOD TO HAVE** = kỹ năng nằm trong câu chứa `ưu tiên / plus / nice to have / lợi thế` của
-    `requirements` hoặc `description`.
-  - Nhóm vị trí chỉ có **1 JD** thì không có mẫu số để coi là "chung" ⇒ toàn bộ NEED HAVE xếp RIÊNG.
-    Một kỹ năng chỉ thuộc đúng một bucket, ưu tiên GOOD TO HAVE > CHUNG > RIÊNG khi trùng.
-- **FR-003** Điểm khớp có trọng số: `score = 100 × Σweight(khớp) / Σweight(tất cả)`, trọng số mặc
-  định CHUNG 3 / RIÊNG 2 / GOOD TO HAVE 1, đọc từ `app.jd-match.weights.*` (có default trong code).
-  Kỹ năng trùng sau chuẩn hoá chỉ tính một lần, dùng `SkillMatcher` + `cvKeys` phía CV như hiện tại.
-- **FR-004** **Không có cổng lọc nào.** NEED HAVE là bắt buộc nên đã được phản ánh bằng trọng số
-  (3/2) chứ không cần thêm ngưỡng phần trăm: JD thiếu kỹ năng CHUNG vẫn được hiển thị, tự tụt
-  xuống vì điểm thấp hơn. Response trả cờ `meetsAllNeedHave` (đủ 100% kỹ năng NEED HAVE) để FE gắn
-  nhãn "chưa đủ yêu cầu bắt buộc".
-- **FR-005** `goodToHaveKey` = các `skill_key` của nhóm GOOD TO HAVE sắp xếp tăng dần, nối `|`;
-  rỗng ⇒ `NOTHING`. Trả trong response và dùng để nhóm/dedupe JD trùng định danh (giữ JD điểm cao
-  nhất mỗi nhóm khi `group=true`).
-- **FR-006** Endpoint mới (giữ nguyên `/positions/*` cũ):
-  - `GET /api/v1/jd-recommendations?limit=&group=` → danh sách JD gợi ý.
-  - `GET /api/v1/jd-recommendations/{jobId}` → chi tiết một JD.
-- **FR-007** Chỉ xét JD `OPEN` và chưa xoá mềm; JD không có `requiredSkills` và chưa có bucket ⇒
-  bỏ qua, không trả lỗi.
-- **FR-008** Level **không dùng để lọc** — thực tế ít JD đang `OPEN` đúng level candidate muốn,
-  nên JD lệch level vẫn hiển thị nhưng xếp sau. Thứ tự tất định: điểm có trọng số ↓ → `|levelGap|`
-  ↑ (gần level hơn lên trước, null xuống cuối) → title ↑ → `goodToHaveKey` ↑.
-- **FR-009** Sinh lại bucket khi `job_descriptions.requirements`/`requiredSkills`/`position` đổi
-  (so `updatedAt` với mốc sinh gần nhất); thao tác này không chặn request đọc (sinh lazy khi đọc).
-- **FR-010** Không tổ hợp input nào (jobId lạ, limit âm, JD chưa có kỹ năng) trả 500.
+- **FR-001** Migration `V14__jd_skill_set.sql`: bảng `jd_skill_set(id, jd_id UNIQUE FK
+  job_descriptions ON DELETE CASCADE, need_have JSON, good_to_have JSON, updated_at)`; không sửa
+  `job_descriptions`/`position_required_skill` (Flyway bật, `ddl-auto: validate`).
+- **FR-002** Mỗi phần tử kỹ năng là cặp `{key, name}`: `key = SkillMatcher.normalize(name)`, dedupe
+  theo key trong từng bộ; tên hiển thị giữ nguyên cách STAFF nhập, trùng key thì lấy tên đầu tiên.
+- **FR-003** `need_have` **bắt buộc ≥ 1** khi STAFF tạo/sửa JD (validate ở request). `good_to_have`
+  được rỗng. Kỹ năng nằm trong cả 2 bộ ⇒ chỉ giữ ở `good_to_have` (một kỹ năng chỉ thuộc một bộ).
+- **FR-004** CHUNG: nhóm JD `OPEN`, chưa xoá mềm, có `jd_skill_set`, theo `positionKey + level`
+  (fallback `positionKey`, rồi fallback "không nhóm"); `common = ⋂ need_have` của nhóm.
+  RIÊNG = `need_have − common`.
+- **FR-005** Điểm: `score = 100 × (3×matchedNeedHave + 1×matchedGoodToHave) /
+  (3×needHaveCount + 1×goodToHaveCount)`; `meetsAllNeedHave = (missingNeedHave == 0)`; JD có
+  `need_have` rỗng (dữ liệu cũ chưa bổ sung) ⇒ `score = null`, xếp cuối, không 500.
+- **FR-006** `goodToHaveKey` = key của GOOD TO HAVE sắp xếp tăng dần nối `|`, rỗng ⇒ `NOTHING`.
+  Khoá nhóm khi `group=true` = `goodToHaveKey + "@" + positionKey` (JD `NOTHING` vẫn hiện theo vị trí).
+- **FR-007** Sort tất định: `score` ↓ (null cuối) → `needHaveCount + goodToHaveCount` ↓ → `|levelGap|` ↑
+  → `title` ↑ → `jobId` ↑.
+- **FR-008** `GET /api/v1/jd-recommendations?limit=&group=` (JWT): CV chưa có kỹ năng ⇒ `400
+  "Hãy Scan CV trước"`; `limit` mặc định 10, chặn 1..50; cắt **sau** khi nhóm.
+- **FR-009** `GET /api/v1/jd-recommendations/{jobId}` (JWT): chi tiết 1 JD công khai; JD không tồn tại
+  /không `OPEN`/xoá mềm ⇒ `404` cùng một message.
+- **FR-010** `GET /api/v1/positions/options?q=&limit=` (JWT): trả `{positionId, name, key, level}` của
+  từng dòng `position_catalog` (catalog chỉ có **một** `level` mỗi dòng) + `availableLevels[]` một lần ở
+  cấp response (intern…principal) để FE dựng dropdown; `q` rỗng trả mặc định theo alphabet.
+- **FR-011** `POST /api/v1/admin/jds` + `PUT /api/v1/admin/jds/{id}` (STAFF/ADMIN): tạo/sửa JD kèm
+  `positionId`, `level`, `needHave[]`, `goodToHave[]`; ghi `position_catalog_id` và ghi/ghi đè
+  `jd_skill_set` trong cùng transaction. `status` mặc định `OPEN`, cho phép gửi để STAFF tự chọn;
+  `employer` = STAFF đang đăng nhập.
+- **FR-012** Import TopCV/ITviec: mở cho STAFF (hiện chỉ ADMIN); JD import chưa có `jd_skill_set`
+  ⇒ cảnh báo trong response để STAFF bổ sung, không tự đoán bucket.
+- **FR-013** JD chưa có `jd_skill_set` mà có `requiredSkills` (dữ liệu cũ): tạm coi toàn bộ
+  `requiredSkills` là NEED HAVE, GOOD TO HAVE rỗng; log WARN đếm số JD rơi vào nhánh này.
+- **FR-014** `/positions/recommendations` và `/positions/{id}/match` đánh dấu `@Deprecated` (giữ hành
+  vi cũ), log INFO khi có request để đo lưu lượng chuyển đổi.
+- **FR-015** Không tổ hợp input nào (limit âm, jobId lạ, JD 0 kỹ năng, trùng kỹ năng sau chuẩn hoá)
+  trả 500.
+
+## Response chính
+
+`JdRecommendationResponse`: `jobId`, `title`, `companyName`, `position`, `level`, `targetLevel`,
+`levelGap`, `score`, `meetsAllNeedHave`, `goodToHaveKey`, `groupId`, `needHaveCount`,
+`goodToHaveCount`, `buckets{needHaveCommon, needHaveSpecific, goodToHave}` — mỗi bucket có
+`matched[]`, `missing[]`, `matchedCount`, `totalCount`.
 
 ## Out of scope
 
-- Voucher / luồng "Hiện voucher (5 cái)" và apply: feature khác.
-- Thay đổi `/positions/recommendations`, `/positions/market`: giữ nguyên cho tới khi JD flow ổn định.
-- AI trích xuất bucket từ JD text: để sau, hợp đồng `jd_requirement` không đổi.
-- Job posting do employer nhập tay chọn bucket: chỉ sinh tự động (FR-002).
-
-## Clarify (cần chốt trước khi code)
-
-- **C-1** ~~Trọng số~~ **đã chốt 2026-12-01**: NEED HAVE CHUNG 3 / RIÊNG 2 / GOOD TO HAVE 1.
-- **C-2** ~~Ngưỡng cổng NEED HAVE CHUNG~~ **đã bỏ 2026-12-01**: NEED HAVE đã là bắt buộc, thể hiện
-  bằng trọng số; không thêm ngưỡng phần trăm. JD thiếu NEED HAVE vẫn hiển thị kèm cờ
-  `meetsAllNeedHave=false`.
-- **C-3** ~~Cách tách CHUNG/RIÊNG~~ **đã chốt 2026-12-01**: CHUNG = có trong 100% JD cùng nhóm vị trí,
-  xác định bằng khóa chuẩn hoá sẵn có (`SkillMatcher.normalize`), không dùng ngưỡng 50%.
-- **C-4** Có cần endpoint cho admin xem/sửa bucket của một JD không, hay chỉ đọc?
+- Voucher / apply; AI trích bucket từ JD text; admin sửa bucket trực tiếp trên bảng con.
+- Xoá `/positions/*` (chỉ deprecate); bỏ `position_catalog`/`position_required_skill`.
+- Cache kết quả gợi ý (chưa cần ở ≤ 200 JD).
 
 ## Acceptance (tóm tắt)
 
-1. JD có 3 nhóm kỹ năng; điểm tính theo trọng số, có test cho từng bucket và trường hợp trùng kỹ năng.
-2. JD thiếu nhóm GOOD TO HAVE ⇒ `goodToHaveKey = NOTHING`, vẫn gợi ý.
-3. JD thiếu NEED HAVE CHUNG vẫn xuất hiện trong list, có `meetsAllNeedHave = false` và xếp sau JD
-   đủ điều kiện; JD lệch level vẫn hiển thị nhưng xếp sau JD gần level hơn.
-4. Hai JD cùng NEED HAVE, khác GOOD TO HAVE ⇒ hai dòng riêng khi `group=false`.
-5. Offline harness xanh; docs (`api-inventory.csv`, `spec/known-gaps.md`) cập nhật.
+1. STAFF tạo JD bằng 2 bộ kỹ năng + dropdown vị trí/level; `need_have` rỗng ⇒ 400.
+2. CHUNG đúng theo phép giao 100%, không lưu DB, đúng ngay khi thêm/đóng 1 JD trong nhóm.
+3. Trọng số 3/1, `score = null` cho JD thiếu dữ liệu, xếp cuối.
+4. `NOTHING` vẫn hiện; `group=true` gộp theo `goodToHaveKey + position`.
+5. CV rỗng ⇒ 400; JD chưa công khai ⇒ 404; sort tất định giữa 2 lần gọi.
