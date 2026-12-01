@@ -3,6 +3,7 @@ package com.aiinterview.platform.service.job.impl;
 import com.aiinterview.platform.common.exception.ResourceNotFoundException;
 import com.aiinterview.platform.common.util.LevelRank;
 import com.aiinterview.platform.common.util.SkillMatcher;
+import com.aiinterview.platform.model.dto.response.MarketSnapshotResponse;
 import com.aiinterview.platform.model.dto.response.PositionRecommendationResponse;
 import com.aiinterview.platform.model.entity.PositionCatalog;
 import com.aiinterview.platform.model.entity.PositionRequiredSkill;
@@ -17,8 +18,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -66,6 +69,63 @@ public class PositionRecommendationServiceImpl implements PositionRecommendation
         PositionCatalog position = positionCatalogRepository.findActiveWithSkillsById(positionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Vị trí không tồn tại"));
         return toResponse(position, loadCvProfile(userId));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public MarketSnapshotResponse marketSnapshot(Long userId, int limit) {
+        CvProfile profile = loadCvProfile(userId);
+
+        // Gom nhu cầu theo khóa chuẩn hóa: cùng một kỹ năng khai bằng tên khác nhau ở nhiều vị trí
+        // ("REST API"/"RESTful APIs") phải về cùng một dòng, và mỗi vị trí chỉ đếm một lần.
+        Map<String, SkillDemandAggregate> demandByKey = new LinkedHashMap<>();
+        int positionsWithSkills = 0;
+        for (PositionCatalog position : positionCatalogRepository.findActiveWithSkills()) {
+            Set<String> countedKeys = new LinkedHashSet<>();
+            for (PositionRequiredSkill required : position.getRequiredSkills()) {
+                String key = skillKeyOf(required);
+                if (key.isEmpty() || !countedKeys.add(key)) {
+                    continue;
+                }
+                demandByKey.computeIfAbsent(key, SkillDemandAggregate::new).add(required.getSkillName());
+            }
+            if (!countedKeys.isEmpty()) {
+                positionsWithSkills++;
+            }
+        }
+
+        List<MarketSnapshotResponse.SkillDemand> demand = new ArrayList<>(demandByKey.size());
+        int covered = 0;
+        for (SkillDemandAggregate aggregate : demandByKey.values()) {
+            boolean coveredByCv = SkillMatcher.matches(
+                    profile.skillKeys(), aggregate.key, aggregate.displayName());
+            if (coveredByCv) {
+                covered++;
+            }
+            demand.add(MarketSnapshotResponse.SkillDemand.builder()
+                    .skillKey(aggregate.key)
+                    .skillName(aggregate.displayName())
+                    .positionCount(aggregate.positionCount)
+                    .demandPercentage(percentage(aggregate.positionCount, positionsWithSkills))
+                    .coveredByCv(coveredByCv)
+                    .build());
+        }
+
+        int total = demand.size();
+        demand.sort(Comparator
+                .comparingInt(MarketSnapshotResponse.SkillDemand::getPositionCount).reversed()
+                .thenComparing(MarketSnapshotResponse.SkillDemand::getSkillName, String.CASE_INSENSITIVE_ORDER));
+
+        log.info("market snapshot user={} positions={} demandKeys={} covered={}",
+                userId, positionsWithSkills, total, covered);
+        return MarketSnapshotResponse.builder()
+                .positionCount(positionsWithSkills)
+                .demandedSkillCount(total)
+                .cvSkillCount(profile.skillKeys().size())
+                .coveredSkillCount(covered)
+                .missingSkillCount(total - covered)
+                .skills(demand.stream().limit(Math.max(1, limit)).toList())
+                .build();
     }
 
     /**
@@ -133,5 +193,39 @@ public class PositionRecommendationServiceImpl implements PositionRecommendation
                 ? required.getSkillName()
                 : required.getSkillKey();
         return SkillMatcher.normalize(raw);
+    }
+
+    /** Phần trăm làm tròn, trả 0 khi mẫu số rỗng thay vì chia cho 0. */
+    private static int percentage(int count, int total) {
+        return total == 0 ? 0 : (int) Math.round(count * 100.0 / total);
+    }
+
+    /**
+     * Cộng dồn nhu cầu của một khóa kỹ năng. Tên hiển thị chọn theo thứ tự chữ cái thay vì "gặp
+     * trước lấy trước" để kết quả không phụ thuộc thứ tự bản ghi trong DB (truy vấn không order by).
+     */
+    private static final class SkillDemandAggregate {
+
+        private final String key;
+        private String name;
+        private int positionCount;
+
+        private SkillDemandAggregate(String key) {
+            this.key = key;
+        }
+
+        private void add(String candidateName) {
+            positionCount++;
+            if (candidateName == null || candidateName.isBlank()) {
+                return;
+            }
+            if (name == null || candidateName.compareToIgnoreCase(name) < 0) {
+                name = candidateName;
+            }
+        }
+
+        private String displayName() {
+            return name == null ? key : name;
+        }
     }
 }

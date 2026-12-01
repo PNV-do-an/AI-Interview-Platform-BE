@@ -2,6 +2,7 @@ package com.aiinterview.platform.service.job.impl;
 
 import com.aiinterview.platform.common.exception.ResourceNotFoundException;
 import com.aiinterview.platform.common.util.SkillMatcher;
+import com.aiinterview.platform.model.dto.response.MarketSnapshotResponse;
 import com.aiinterview.platform.model.dto.response.PositionRecommendationResponse;
 import com.aiinterview.platform.model.entity.PositionCatalog;
 import com.aiinterview.platform.model.entity.UserCv;
@@ -263,6 +264,11 @@ class PositionRecommendationServiceImplTest {
                 .toList());
     }
 
+    /** Stub user chưa có CV — ảnh chụp thị trường vẫn phải trả về, chỉ là không đánh dấu kỹ năng nào. */
+    private void givenNoCv() {
+        when(userCvRepository.findTopByUserIdOrderByUpdatedAtDesc(USER_ID)).thenReturn(Optional.empty());
+    }
+
     @Test
     void leavesLevelGapNullWhenUserHasNoTargetLevel() {
         // Arrange: CV chưa chọn cấp bậc mục tiêu
@@ -294,6 +300,91 @@ class PositionRecommendationServiceImplTest {
                 .extracting(PositionRecommendationResponse::getTitle, PositionRecommendationResponse::getLevelGap)
                 .containsExactly(tuple("Junior Backend", -1), tuple("Mid Backend", 0), tuple("Senior Backend", 1));
         assertThat(result).allSatisfy(item -> assertThat(item.getTargetLevel()).isEqualTo("MIDDLE"));
+    }
+
+    @Test
+    void marketSnapshotCountsDemandPerActivePositionAndSortsByDemand() {
+        // Arrange: 3 vị trí có kỹ năng + 1 vị trí khai rỗng; user chưa có CV
+        givenPositions(
+                position(1L, "Backend", "Java", "Docker"),
+                position(2L, "Platform", "Java", "Kubernetes"),
+                position(3L, "DevOps", "Docker"),
+                position(4L, "Empty", new String[0]));
+        givenNoCv();
+
+        // Act
+        MarketSnapshotResponse snapshot = service.marketSnapshot(USER_ID, 20);
+
+        // Assert: vị trí không khai kỹ năng không vào mẫu số
+        assertThat(snapshot.getPositionCount()).isEqualTo(3);
+        assertThat(snapshot.getDemandedSkillCount()).isEqualTo(3);
+
+        // Assert: cùng 67% nên xếp theo tên; Java/Docker đứng trước Kubernetes
+        assertThat(snapshot.getSkills())
+                .extracting(MarketSnapshotResponse.SkillDemand::getSkillName,
+                        MarketSnapshotResponse.SkillDemand::getPositionCount,
+                        MarketSnapshotResponse.SkillDemand::getDemandPercentage)
+                .containsExactly(tuple("Docker", 2, 67), tuple("Java", 2, 67), tuple("Kubernetes", 1, 33));
+
+        // Assert: chưa có CV thì không có kỹ năng nào được đánh dấu đã có
+        assertThat(snapshot.getCvSkillCount()).isZero();
+        assertThat(snapshot.getMissingSkillCount()).isEqualTo(3);
+        assertThat(snapshot.getSkills()).allSatisfy(item -> assertThat(item.isCoveredByCv()).isFalse());
+    }
+
+    @Test
+    void marketSnapshotMarksCvCoverageWithImpliedGeneralSkill() {
+        // Arrange: CV chỉ ghi "MySQL", catalog yêu cầu "SQL" + "Docker"
+        givenCvSkills("MySQL");
+        givenPositions(
+                position(1L, "Data Engineer", "SQL", "Docker"),
+                position(2L, "Analyst", "SQL"));
+
+        // Act
+        MarketSnapshotResponse snapshot = service.marketSnapshot(USER_ID, 20);
+
+        // Assert: MySQL phủ được yêu cầu SQL qua quan hệ suy diễn một chiều phía CV
+        assertThat(snapshot.getSkills())
+                .extracting(MarketSnapshotResponse.SkillDemand::getSkillName,
+                        MarketSnapshotResponse.SkillDemand::isCoveredByCv)
+                .containsExactly(tuple("SQL", true), tuple("Docker", false));
+
+        // Assert: cvSkillCount đếm khóa đã mở rộng (mysql + sql), không phải số dòng user_skill
+        assertThat(snapshot.getCvSkillCount()).isEqualTo(2);
+        assertThat(snapshot.getCoveredSkillCount()).isEqualTo(1);
+        assertThat(snapshot.getMissingSkillCount()).isEqualTo(1);
+    }
+
+    @Test
+    void marketSnapshotCountsDuplicateSkillNamesOncePerPosition() {
+        // Arrange: một vị trí khai cùng kỹ năng bằng hai tên khác nhau
+        givenPositions(position(1L, "Backend", "REST API", "RESTful APIs"));
+        givenNoCv();
+
+        // Act
+        MarketSnapshotResponse snapshot = service.marketSnapshot(USER_ID, 20);
+
+        // Assert: gộp về một dòng, mỗi vị trí đếm một lần; tên hiển thị chọn theo thứ tự chữ cái
+        assertThat(snapshot.getDemandedSkillCount()).isEqualTo(1);
+        assertThat(snapshot.getSkills())
+                .extracting(MarketSnapshotResponse.SkillDemand::getSkillName,
+                        MarketSnapshotResponse.SkillDemand::getPositionCount)
+                .containsExactly(tuple("REST API", 1));
+    }
+
+    @Test
+    void marketSnapshotLimitsListButKeepsFullTotals() {
+        // Arrange: 3 kỹ năng khác nhau, limit = 1
+        givenPositions(position(1L, "Backend", "Java", "Docker", "Redis"));
+        givenNoCv();
+
+        // Act
+        MarketSnapshotResponse snapshot = service.marketSnapshot(USER_ID, 1);
+
+        // Assert: danh sách bị cắt nhưng tổng số vẫn tính trên toàn catalog
+        assertThat(snapshot.getSkills()).hasSize(1);
+        assertThat(snapshot.getDemandedSkillCount()).isEqualTo(3);
+        assertThat(snapshot.getMissingSkillCount()).isEqualTo(3);
     }
 
     /** Stub danh sách vị trí active mà service sẽ xếp hạng. */

@@ -1,6 +1,7 @@
 package com.aiinterview.platform.controller.job;
 
 import com.aiinterview.platform.common.response.ApiResponse;
+import com.aiinterview.platform.model.dto.response.MarketSnapshotResponse;
 import com.aiinterview.platform.model.dto.response.PositionRecommendationResponse;
 import com.aiinterview.platform.model.entity.User;
 import com.aiinterview.platform.service.job.PositionRecommendationService;
@@ -42,6 +43,20 @@ public class PositionController {
         User user = currentUser(authentication);
         return ResponseEntity.ok(ApiResponse.success(
                 positionRecommendationService.matchPosition(user.getId(), positionId)));
+    }
+
+    /**
+     * GET /api/v1/positions/market — ảnh chụp nhu cầu kỹ năng của catalog đang hoạt động, kèm cờ
+     * kỹ năng CV đã có. Không gọi AI; chỉ đếm vị trí trong danh mục.
+     */
+    @GetMapping("/market")
+    public ResponseEntity<ApiResponse<MarketSnapshotResponse>> getMarketSnapshot(
+            @RequestParam(defaultValue = "20") int limit,
+            Authentication authentication) {
+        User user = currentUser(authentication);
+        int safeLimit = Math.max(1, Math.min(limit, 50));
+        return ResponseEntity.ok(ApiResponse.success(
+                positionRecommendationService.marketSnapshot(user.getId(), safeLimit)));
     }
 
     private User currentUser(Authentication authentication) {
