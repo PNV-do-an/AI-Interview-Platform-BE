@@ -31,6 +31,13 @@ public class JobDescription {
 
     private String position;
 
+    /**
+     * Vị trí chuẩn trong catalog — dùng làm khoá gom JD để tính phần NEED HAVE "chung" giữa các JD
+     * cùng vị trí + level. Null với JD cũ/import chưa gán vị trí chuẩn.
+     */
+    @Column(name = "position_catalog_id")
+    private Long positionCatalogId;
+
     private String location;
 
     private String salaryRange;
