@@ -1,5 +1,6 @@
 package com.aiinterview.platform.common.util;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -22,6 +23,13 @@ public final class LevelRank {
             "senior", 3,
             "lead", 4,
             "principal", 5);
+
+    /**
+     * Nhãn cấp bậc thấp → cao để FE dựng dropdown. Dùng {@code MID} theo cách ghi của catalog seed;
+     * {@link #rank(String)} vẫn nhận cả {@code MIDDLE}.
+     */
+    public static final List<String> LABELS =
+            List.of("INTERN", "FRESHER", "JUNIOR", "MID", "SENIOR", "LEAD", "PRINCIPAL");
 
     private LevelRank() {
     }

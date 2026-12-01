@@ -3,7 +3,9 @@ package com.aiinterview.platform.controller.job;
 import com.aiinterview.platform.common.response.ApiResponse;
 import com.aiinterview.platform.model.dto.response.MarketSnapshotResponse;
 import com.aiinterview.platform.model.dto.response.PositionRecommendationResponse;
+import com.aiinterview.platform.model.dto.response.PositionOptionsResponse;
 import com.aiinterview.platform.model.entity.User;
+import com.aiinterview.platform.service.job.PositionOptionService;
 import com.aiinterview.platform.service.job.PositionRecommendationService;
 import com.aiinterview.platform.service.auth.UserService;
 import lombok.RequiredArgsConstructor;
@@ -21,7 +23,19 @@ import java.util.List;
 public class PositionController {
 
     private final PositionRecommendationService positionRecommendationService;
+    private final PositionOptionService positionOptionService;
     private final UserService userService;
+
+    /**
+     * GET /api/v1/positions/options?q=&limit= — danh mục vị trí đang hoạt động + danh sách level hợp lệ
+     * để STAFF chọn khi nhập JD (thay cho việc gõ tay tên vị trí).
+     */
+    @GetMapping("/options")
+    public ResponseEntity<ApiResponse<PositionOptionsResponse>> getPositionOptions(
+            @RequestParam(value = "q", required = false) String q,
+            @RequestParam(defaultValue = "20") int limit) {
+        return ResponseEntity.ok(ApiResponse.success(positionOptionService.options(q, limit)));
+    }
 
     /** GET /api/v1/positions/recommendations — xếp hạng vị trí theo độ phủ kỹ năng của CV
      * (phần trăm khớp trước, số kỹ năng khớp sau). */

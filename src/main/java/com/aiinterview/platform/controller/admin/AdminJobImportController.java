@@ -17,8 +17,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Cào JD từ TopCV (nút "Cào dữ liệu" ở màn kiểm duyệt). Chỉ ROLE_ADMIN; URL rule
- * /api/v1/admin/** đã ADMIN-only, annotation này là lớp thứ hai.
+ * Cào JD từ TopCV/ITviec (nút "Cào dữ liệu" ở màn kiểm duyệt). ADMIN và STAFF đều dùng được: rule URL
+ * {@code /api/v1/admin/jobs/import/**} đã mở cho cả hai, annotation này là lớp thứ hai.
  */
 @RestController
 @RequestMapping("/api/v1/admin/jobs/import")
@@ -29,7 +29,7 @@ public class AdminJobImportController {
 
     /** POST /api/v1/admin/jobs/import/topcv — body {"url": "https://www.topcv.vn/viec-lam/..."} */
     @PostMapping("/topcv")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('STAFF','ADMIN')")
     public ResponseEntity<ApiResponse<TopCvImportResult>> importTopCv(
             @Valid @RequestBody TopCvImportRequest request) {
         TopCvImportResult result = topCvImportService.importJob(request.getUrl());
@@ -44,7 +44,7 @@ public class AdminJobImportController {
      * Một URL trang danh sách sẽ được quét link bài đăng và cào tối đa {@code limit} tin.
      */
     @PostMapping("/topcv/batch")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('STAFF','ADMIN')")
     public ResponseEntity<ApiResponse<TopCvBatchImportResult>> importTopCvBatch(
             @Valid @RequestBody TopCvBatchImportRequest request) {
         TopCvBatchImportResult result = topCvImportService.importJobs(request);
@@ -58,7 +58,7 @@ public class AdminJobImportController {
      * (app.topcv.it-listing-url) rồi cào tối đa {@code limit} tin.
      */
     @PostMapping("/topcv/auto")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('STAFF','ADMIN')")
     public ResponseEntity<ApiResponse<TopCvBatchImportResult>> importTopCvAuto(
             @RequestParam(value = "limit", required = false, defaultValue = "0") int limit) {
         TopCvBatchImportResult result = topCvImportService.importDefaultItJobs(limit);
@@ -71,7 +71,7 @@ public class AdminJobImportController {
      * Một nút bấm: cào danh sách JD IT từ ITviec.
      */
     @PostMapping("/itviec/auto")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('STAFF','ADMIN')")
     public ResponseEntity<ApiResponse<TopCvBatchImportResult>> importItviecAuto(
             @RequestParam(value = "limit", required = false, defaultValue = "0") int limit) {
         TopCvBatchImportResult result = topCvImportService.importItviecJobs(limit);
@@ -84,7 +84,7 @@ public class AdminJobImportController {
      * Một nút bấm: thử TopCV trước, nếu TopCV chặn thì tự chuyển sang ITviec.
      */
     @PostMapping("/auto")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('STAFF','ADMIN')")
     public ResponseEntity<ApiResponse<TopCvBatchImportResult>> importAuto(
             @RequestParam(value = "limit", required = false, defaultValue = "0") int limit) {
         TopCvBatchImportResult result = topCvImportService.importAutoItJobs(limit);

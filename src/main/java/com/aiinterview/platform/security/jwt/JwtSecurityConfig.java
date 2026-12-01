@@ -45,6 +45,9 @@ public class JwtSecurityConfig {
                         // 009 FR-007: staff quyết định duyệt JD (PATCH /jobs/{id}/review) nên phải đọc
                         // được hàng chờ, trong khi mọi endpoint admin khác vẫn ADMIN-only.
                         .requestMatchers("/api/v1/admin/jobs/moderation/**").hasAnyRole("ADMIN", "STAFF")
+                        // 013: STAFF tự nhập JD và cào JD, nên chỉ hai nhóm URL này được mở cho STAFF.
+                        .requestMatchers("/api/v1/admin/jds/**").hasAnyRole("ADMIN", "STAFF")
+                        .requestMatchers("/api/v1/admin/jobs/import/**").hasAnyRole("ADMIN", "STAFF")
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .anyRequest().permitAll()
                 )

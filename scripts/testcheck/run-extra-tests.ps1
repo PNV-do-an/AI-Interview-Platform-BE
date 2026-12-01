@@ -27,7 +27,10 @@ $sources = @(
   "$root/service/admin/impl/AdminPositionServiceImplTest.java",
   "$root/service/admin/impl/QuestionSetAdminServiceTest.java",
   "$root/service/infra/impl/EmailServiceImplGmailTest.java",
-  "$root/model/dto/request/RegisterRequestValidationTest.java"
+  "$root/model/dto/request/RegisterRequestValidationTest.java",
+  "$root/service/job/impl/JdSkillSetServiceImplTest.java",
+  "$root/service/job/impl/PositionOptionServiceImplTest.java",
+  "$root/service/admin/impl/AdminJdServiceImplTest.java"
 )
 
 $tests = @(
@@ -54,7 +57,10 @@ $tests = @(
   'com.aiinterview.platform.service.admin.impl.AdminPositionServiceImplTest',
   'com.aiinterview.platform.service.admin.impl.QuestionSetAdminServiceTest',
   'com.aiinterview.platform.service.infra.impl.EmailServiceImplGmailTest',
-  'com.aiinterview.platform.model.dto.request.RegisterRequestValidationTest'
+  'com.aiinterview.platform.model.dto.request.RegisterRequestValidationTest',
+  'com.aiinterview.platform.service.job.impl.JdSkillSetServiceImplTest',
+  'com.aiinterview.platform.service.job.impl.PositionOptionServiceImplTest',
+  'com.aiinterview.platform.service.admin.impl.AdminJdServiceImplTest'
 )
 
 & "$PSScriptRoot\compile-and-run.ps1" -SourceList ($sources -join ',') -TestList ($tests -join ',')
