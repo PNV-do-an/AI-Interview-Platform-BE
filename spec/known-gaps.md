@@ -236,8 +236,12 @@ Mỗi mục ghi cách kiểm chứng. "Đã đo" = tự chạy; "agent báo" = g
   tính một lần; implied skills mới là map tĩnh **phía CV** (`mysql/mariadb/postgresql/sql server/sqlite → sql`,
   `spring boot → spring`, `typescript → javascript`) qua `SkillMatcher.cvKeys()`. Level: `LevelRank` quy đổi
   nhãn cấp bậc (`MID` của catalog = `MIDDLE` của hồ sơ), `levelGap` trả trong cả 2 endpoint gợi ý và CV flow
-  thêm cảnh báo `LEVEL_UP` khi vị trí đích cao hơn `targetLevel`. Chưa làm: ảnh chụp MARKET, xếp hạng có
-  trọng số độ khó/level (hiện level chỉ hiển thị, không đổi thứ tự).
+  thêm cảnh báo `LEVEL_UP` khi vị trí đích cao hơn `targetLevel`. Ảnh chụp MARKET
+  (`GET /api/v1/positions/market` → `MarketSnapshotResponse`): đếm nhu cầu trên `position_catalog` active — mỗi vị trí
+  đếm một lần mỗi kỹ năng, gộp theo khóa chuẩn hóa, tên hiển thị chọn theo chữ cái nên không phụ thuộc thứ tự DB,
+  `coveredByCv` dùng chung luật khớp CV (`MySQL` phủ `SQL`), `limit` chỉ cắt danh sách còn tổng số vẫn tính toàn
+  catalog, không gọi AI. Chưa đếm trên `job_descriptions` (tin tuyển thật) vì `required_skills` là comma-string.
+  Còn mở: xếp hạng có trọng số độ khó/level (hiện level chỉ hiển thị, không đổi thứ tự).
 
 ## Quyết định đã chốt (để khỏi hỏi lại)
 
