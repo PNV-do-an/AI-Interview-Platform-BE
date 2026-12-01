@@ -9,7 +9,10 @@ import lombok.NoArgsConstructor;
 
 import java.util.List;
 
-/** JD vừa được STAFF tạo/sửa, kèm hai bộ kỹ năng đã chuẩn hóa để FE hiển thị lại ngay. */
+/**
+ * JD vừa được STAFF tạo/sửa, kèm hai bộ kỹ năng đã chuẩn hóa để FE hiển thị lại ngay và báo cáo
+ * sàng lọc chính sách — STAFF cần thấy hệ thống đã kiểm gì thay vì chỉ tin rằng mọi thứ ổn.
+ */
 @Data
 @Builder
 @NoArgsConstructor
@@ -33,4 +36,7 @@ public class AdminJdResponse {
     private List<JdSkillRef> needHave;
 
     private List<JdSkillRef> goodToHave;
+
+    /** Rule screener đã chạy trên JD này + điểm đã ghi vào {@code aiSafetyScore}. */
+    private JdScreeningReport moderation;
 }

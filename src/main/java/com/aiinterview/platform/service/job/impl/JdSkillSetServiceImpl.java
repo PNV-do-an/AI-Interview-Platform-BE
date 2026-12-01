@@ -2,6 +2,7 @@ package com.aiinterview.platform.service.job.impl;
 
 import com.aiinterview.platform.common.exception.BadRequestException;
 import com.aiinterview.platform.common.util.JdSkillCodec;
+import com.aiinterview.platform.common.util.JobTextSanitizer;
 import com.aiinterview.platform.common.util.SkillMatcher;
 import com.aiinterview.platform.model.dto.JdSkillRef;
 import com.aiinterview.platform.model.entity.JdSkillSet;
@@ -133,7 +134,12 @@ public class JdSkillSetServiceImpl implements JdSkillSetService {
         return new View(job.getId(), normalizeSet(rawNames), List.of(), true);
     }
 
-    /** Chuẩn hóa tên, bỏ rỗng, gộp trùng theo khóa và giữ thứ tự STAFF nhập. */
+    /**
+     * Chuẩn hóa tên, bỏ rỗng, gộp trùng theo khóa và giữ thứ tự STAFF nhập.
+     *
+     * <p>Tên được bỏ thẻ HTML trước khi trim/normalize vì tên kỹ năng cũng là dữ liệu hiển thị: nếu
+     * STAFF dán {@code <script>} vào ô kỹ năng thì nó sẽ theo response ra màn hình ứng viên.</p>
+     */
     private static List<JdSkillRef> normalizeSet(Collection<String> rawNames) {
         if (rawNames == null) {
             return new ArrayList<>();
@@ -143,7 +149,7 @@ public class JdSkillSetServiceImpl implements JdSkillSetService {
             if (raw == null) {
                 continue;
             }
-            String name = raw.trim();
+            String name = JobTextSanitizer.stripTags(raw).trim();
             if (name.isEmpty()) {
                 continue;
             }

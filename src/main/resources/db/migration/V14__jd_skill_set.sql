@@ -13,7 +13,9 @@ ALTER TABLE job_descriptions
 -- good_to_have rỗng ([]) chính là trường hợp "JD không có yêu cầu đặc biệt" (NOTHING).
 -- Phần NEED HAVE "chung" KHÔNG lưu ở đây: nó được tính lại lúc đọc bằng phép giao các bộ NEED HAVE
 -- của các JD cùng nhóm, nên luôn đúng khi có JD mới được duyệt/đóng.
-CREATE TABLE jd_skill_set (
+-- Chạy lại được trên DB đã có bảng (môi trường dev từng chạy tay V14): IF NOT EXISTS để không
+-- làm hỏng Flyway khi migration bị đánh dấu lỗi giữa đường.
+CREATE TABLE IF NOT EXISTS jd_skill_set (
     id           BIGINT   NOT NULL AUTO_INCREMENT PRIMARY KEY,
     jd_id        BIGINT   NOT NULL,
     need_have    TEXT     NOT NULL,
