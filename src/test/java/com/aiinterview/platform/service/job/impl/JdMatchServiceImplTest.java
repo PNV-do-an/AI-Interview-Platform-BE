@@ -33,9 +33,9 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * Gợi ý JD theo NEED HAVE / GOOD TO HAVE: phần CHUNG tính bằng phép giao 100% trên nhóm vị trí +
- * level, điểm theo trọng số 3/1, định danh {@code NOTHING} cho JD không có yêu cầu đặc biệt, và thứ
- * tự xếp hạng phải tất định giữa hai lần gọi trên cùng dữ liệu.
+ * Gợi ý JD theo NEED HAVE / GOOD TO HAVE: phần CHUNG tính bằng phép giao 100% trên nhóm vị trí + level
+ * (chỉ trên các JD có bộ kỹ năng thật), điểm theo trọng số 3/1, định danh {@code NOTHING} cho JD không
+ * có yêu cầu đặc biệt, và thứ tự xếp hạng phải tất định giữa hai lần gọi trên cùng dữ liệu.
  *
  * <p>Mỗi test chia 3 khối comment: <b>Arrange</b> → <b>Act</b> → <b>Assert</b>.</p>
  */
@@ -44,6 +44,7 @@ class JdMatchServiceImplTest {
     private static final Long USER_ID = 7L;
     private static final Long CV_ID = 11L;
     private static final Long POSITION_ID = 100L;
+    private static final Long OTHER_POSITION_ID = 200L;
 
     private JdMatchServiceImpl service;
     private JobDescriptionRepository jobDescriptionRepository;
@@ -80,12 +81,16 @@ class JdMatchServiceImplTest {
         // Act
         List<JdRecommendationResponse> result = service.recommend(USER_ID, 10, false);
 
-        // Assert: CHUNG đúng bằng giao 100% — chỉ "Java"; 9/10 yêu cầu của mỗi JD vẫn là RIÊNG
+        // Assert: CHUNG đúng bằng giao 100% — chỉ "Java"; 9 yêu cầu còn lại vẫn là RIÊNG của mỗi JD
         assertThat(result).hasSize(2);
         assertThat(result).allSatisfy(row -> {
-            assertThat(row.getCommonNeedHave()).containsExactly("Java");
-            assertThat(row.getRequirementCount()).isEqualTo(10);
-            assertThat(row.getMatchedNeedHave().size() + row.getMissingNeedHave().size()).isEqualTo(10);
+            assertThat(row.getNeedHaveCount()).isEqualTo(10);
+            assertThat(row.getGoodToHaveCount()).isZero();
+            assertThat(row.getBuckets().getNeedHaveCommon().getMatched()).containsExactly("Java");
+            assertThat(row.getBuckets().getNeedHaveCommon().getMissing()).isEmpty();
+            assertThat(row.getBuckets().getNeedHaveCommon().getTotalCount()).isEqualTo(1);
+            assertThat(row.getBuckets().getNeedHaveSpecific().getMissing()).hasSize(9);
+            assertThat(row.getBuckets().getNeedHaveSpecific().getTotalCount()).isEqualTo(9);
         });
         assertThat(result).allSatisfy(row -> assertThat(row.getPositionKey()).isEqualTo("backend java engineer"));
     }
@@ -105,15 +110,19 @@ class JdMatchServiceImplTest {
         // Act
         List<JdRecommendationResponse> result = service.recommend(USER_ID, 10, false);
 
-        // Assert: hạ xuống nhóm theo vị trí nên vẫn có CHUNG là "Java" và "SQL" cho cả hai Jd
-        assertThat(rowOf(result, 1L).getCommonNeedHave()).containsExactly("Java", "SQL");
-        assertThat(rowOf(result, 2L).getCommonNeedHave()).containsExactly("Java", "SQL");
+        // Assert: hạ xuống nhóm theo vị trí nên vẫn có CHUNG là "Java" và "SQL" cho cả hai JD
+        assertThat(rowOf(result, 1L).getBuckets().getNeedHaveCommon().getMatched()).containsExactly("Java");
+        assertThat(rowOf(result, 1L).getBuckets().getNeedHaveCommon().getMissing()).containsExactly("SQL");
+        assertThat(rowOf(result, 2L).getBuckets().getNeedHaveCommon().getMatched()).containsExactly("Java");
+        assertThat(rowOf(result, 2L).getBuckets().getNeedHaveCommon().getMissing()).containsExactly("SQL");
+        assertThat(rowOf(result, 2L).getBuckets().getNeedHaveSpecific().getMissing()).containsExactly("Kafka");
     }
 
     @Test
     void treatsEveryRequirementAsSpecificWhenGroupHasOnlyOneJd() {
         // Arrange: nhóm chỉ có 1 JD nên không thể có phần CHUNG
-        givenOpenJobs(job(1L, "Backend Java Engineer", "Backend Java Engineer", "MID"));
+        givenPositionCatalog(POSITION_ID, "backend-java-engineer");
+        givenOpenJobs(catalogJob(1L, "Backend Java Engineer", POSITION_ID, "MID"));
         givenSkillSets(Map.of(1L, skills(1L, List.of("Java", "Docker", "SQL"), List.of())));
         givenCv("MIDDLE", "Python");
 
@@ -122,9 +131,9 @@ class JdMatchServiceImplTest {
 
         // Assert: toàn bộ NEED HAVE là RIÊNG, không khớp kỹ năng nào nên điểm 0
         JdRecommendationResponse row = result.get(0);
-        assertThat(row.getCommonNeedHave()).isEmpty();
-        assertThat(row.getMissingNeedHave()).containsExactly("Java", "Docker", "SQL");
-        assertThat(row.getMatchedNeedHave()).isEmpty();
+        assertThat(row.getBuckets().getNeedHaveCommon().getTotalCount()).isZero();
+        assertThat(row.getBuckets().getNeedHaveSpecific().getMissing()).containsExactly("Java", "Docker", "SQL");
+        assertThat(row.getBuckets().getNeedHaveSpecific().getMatched()).isEmpty();
         assertThat(row.isMeetsAllNeedHave()).isFalse();
         assertThat(row.getScore()).isEqualTo(0.0);
     }
@@ -142,17 +151,45 @@ class JdMatchServiceImplTest {
         // Assert: 100 × (3×1 + 1×1) / (3×2 + 1×1) = 57,14… làm tròn 1 chữ số thập phân
         JdRecommendationResponse row = result.get(0);
         assertThat(row.getScore()).isCloseTo(57.1, offset(0.01));
-        assertThat(row.getMatchedNeedHave()).containsExactly("Java");
-        assertThat(row.getMissingNeedHave()).containsExactly("Docker");
-        assertThat(row.getMatchedGoodToHave()).containsExactly("Kubernetes");
+        assertThat(row.getBuckets().getNeedHaveSpecific().getMatched()).containsExactly("Java");
+        assertThat(row.getBuckets().getNeedHaveSpecific().getMissing()).containsExactly("Docker");
+        assertThat(row.getBuckets().getGoodToHave().getMatched()).containsExactly("Kubernetes");
+        assertThat(row.getBuckets().getGoodToHave().getMissing()).isEmpty();
         assertThat(row.isMeetsAllNeedHave()).isFalse();
+    }
+
+    @Test
+    void exposesGroupIdCountsAndBucketsInOneRow() {
+        // Arrange: một JD đủ dữ liệu để kiểm toàn bộ hợp đồng response của spec
+        givenPositionCatalog(POSITION_ID, "backend-java-engineer");
+        givenOpenJobs(catalogJob(1L, "Backend Java Engineer", POSITION_ID, "SENIOR"));
+        givenSkillSets(Map.of(1L, skills(1L, List.of("Java", "Docker"), List.of("Kubernetes", "Kafka"))));
+        givenCv("MIDDLE", "Java", "Kubernetes");
+
+        // Act
+        JdRecommendationResponse row = service.recommend(USER_ID, 10, false).get(0);
+
+        // Assert: groupId = goodToHaveKey@positionKey, counts đếm đúng, mỗi rổ có matched + missing
+        assertThat(row.getGroupId()).isEqualTo("kafka|kubernetes@backend java engineer");
+        assertThat(row.getGoodToHaveKey()).isEqualTo("kafka|kubernetes");
+        assertThat(row.getPositionKey()).isEqualTo("backend java engineer");
+        assertThat(row.getTargetLevel()).isEqualTo("MIDDLE");
+        assertThat(row.getNeedHaveCount()).isEqualTo(2);
+        assertThat(row.getGoodToHaveCount()).isEqualTo(2);
+        assertThat(row.getBuckets().getNeedHaveCommon().getTotalCount()).isZero();
+        assertThat(row.getBuckets().getNeedHaveSpecific().getMatched()).containsExactly("Java");
+        assertThat(row.getBuckets().getNeedHaveSpecific().getMatchedCount()).isEqualTo(1);
+        assertThat(row.getBuckets().getGoodToHave().getMatched()).containsExactly("Kubernetes");
+        assertThat(row.getBuckets().getGoodToHave().getMissing()).containsExactly("Kafka");
+        assertThat(row.getBuckets().getGoodToHave().getTotalCount()).isEqualTo(2);
     }
 
     @Test
     void scoresNothingAndRanksLastWhenJdHasNoNeedHave() {
         // Arrange: 1 JD cũ chưa có NEED HAVE và 1 JD đầy đủ khớp 100%
-        JobDescription legacy = job(1L, "Legacy JD", "Backend Java Engineer", "MID");
-        JobDescription complete = job(2L, "Fresh JD", "Backend Java Engineer", "MID");
+        givenPositionCatalog(POSITION_ID, "backend-java-engineer");
+        JobDescription legacy = catalogJob(1L, "Legacy JD", POSITION_ID, "MID");
+        JobDescription complete = catalogJob(2L, "Fresh JD", POSITION_ID, "MID");
         givenOpenJobs(legacy, complete);
         givenSkillSets(Map.of(
                 1L, skills(1L, List.of(), List.of()),
@@ -167,17 +204,21 @@ class JdMatchServiceImplTest {
         assertThat(result.get(0).getScore()).isEqualTo(100.0);
         JdRecommendationResponse legacyRow = result.get(1);
         assertThat(legacyRow.getScore()).isNull();
-        assertThat(legacyRow.getRequirementCount()).isZero();
+        assertThat(legacyRow.getNeedHaveCount()).isZero();
+        assertThat(legacyRow.getGoodToHaveCount()).isZero();
         assertThat(legacyRow.isMeetsAllNeedHave()).isTrue();
-        assertThat(legacyRow.getCommonNeedHave()).isEmpty();
+        assertThat(legacyRow.getBuckets().getNeedHaveCommon().getTotalCount()).isZero();
+        assertThat(legacyRow.getBuckets().getNeedHaveSpecific().getTotalCount()).isZero();
+        assertThat(legacyRow.getBuckets().getGoodToHave().getTotalCount()).isZero();
         assertThat(legacyRow.getGoodToHaveKey()).isEqualTo("NOTHING");
     }
 
     @Test
     void identifiesGoodToHaveSetAsNothingWhenEmpty() {
         // Arrange: một JD không có GOOD TO HAVE, một JD có 2 kỹ năng "có thể có"
-        JobDescription nothing = job(1L, "No Extras", "Backend Java Engineer", "MID");
-        JobDescription extras = job(2L, "With Extras", "Backend Java Engineer", "MID");
+        givenPositionCatalog(POSITION_ID, "backend-java-engineer");
+        JobDescription nothing = catalogJob(1L, "No Extras", POSITION_ID, "MID");
+        JobDescription extras = catalogJob(2L, "With Extras", POSITION_ID, "MID");
         givenOpenJobs(nothing, extras);
         givenSkillSets(Map.of(
                 1L, skills(1L, List.of("Java"), List.of()),
@@ -189,8 +230,80 @@ class JdMatchServiceImplTest {
 
         // Assert: rỗng ⇒ "NOTHING"; có dữ liệu ⇒ khóa đã sắp xếp nối bằng dấu |
         assertThat(rowOf(result, 1L).getGoodToHaveKey()).isEqualTo("NOTHING");
+        assertThat(rowOf(result, 1L).getGroupId()).isEqualTo("NOTHING@backend java engineer");
         assertThat(rowOf(result, 2L).getGoodToHaveKey()).isEqualTo("docker|kubernetes");
-        assertThat(rowOf(result, 2L).getMatchedGoodToHave()).containsExactly("Kubernetes", "Docker");
+        assertThat(rowOf(result, 2L).getBuckets().getGoodToHave().getMatched())
+                .containsExactly("Kubernetes", "Docker");
+    }
+
+    @Test
+    void excludesLegacyJdFromCommonIntersection() {
+        // Arrange: 2 JD có bộ kỹ năng thật (chung duy nhất "Java") và 1 JD legacy suy từ requiredSkills
+        givenPositionCatalog(POSITION_ID, "backend-java-engineer");
+        JobDescription first = catalogJob(1L, "A Backend", POSITION_ID, "MID");
+        JobDescription second = catalogJob(2L, "B Backend", POSITION_ID, "MID");
+        JobDescription legacy = catalogJob(3L, "C Backend (import cũ)", POSITION_ID, "MID");
+        givenOpenJobs(first, second, legacy);
+        givenSkillSets(Map.of(
+                1L, skills(1L, List.of("Java", "SQL"), List.of()),
+                2L, skills(2L, List.of("Java", "Kafka"), List.of()),
+                3L, legacySkills(3L, List.of("Java", "SQL", "Kafka"))));
+        givenCv("MIDDLE", "Java");
+
+        // Act
+        List<JdRecommendationResponse> result = service.recommend(USER_ID, 10, false);
+
+        // Assert: CHUNG chỉ tính trên 2 JD thật; JD legacy vẫn được chấm điểm nhưng toàn bộ là RIÊNG
+        assertThat(rowOf(result, 1L).getBuckets().getNeedHaveCommon().getMatched()).containsExactly("Java");
+        assertThat(rowOf(result, 2L).getBuckets().getNeedHaveCommon().getMatched()).containsExactly("Java");
+        assertThat(rowOf(result, 3L).getBuckets().getNeedHaveCommon().getTotalCount()).isZero();
+        assertThat(rowOf(result, 3L).getBuckets().getNeedHaveSpecific().getMatched()).containsExactly("Java");
+        assertThat(rowOf(result, 3L).getScore()).isNotNull();
+    }
+
+    @Test
+    void leavesCommonEmptyWhenLessThanTwoRealJdRemainInGroup() {
+        // Arrange: cùng nhóm nhưng chỉ 1 JD có bộ kỹ năng thật, JD còn lại là dữ liệu legacy
+        givenPositionCatalog(POSITION_ID, "backend-java-engineer");
+        JobDescription real = catalogJob(1L, "A Backend", POSITION_ID, "MID");
+        JobDescription legacy = catalogJob(2L, "B Backend (import cũ)", POSITION_ID, "MID");
+        givenOpenJobs(real, legacy);
+        givenSkillSets(Map.of(
+                1L, skills(1L, List.of("Java", "SQL"), List.of()),
+                2L, legacySkills(2L, List.of("Java", "SQL"))));
+        givenCv("MIDDLE", "Java");
+
+        // Act
+        List<JdRecommendationResponse> result = service.recommend(USER_ID, 10, false);
+
+        // Assert: sau khi loại fallback nhóm còn 1 JD nên CHUNG rỗng, tất cả NEED HAVE là RIÊNG
+        assertThat(result).allSatisfy(row -> {
+            assertThat(row.getBuckets().getNeedHaveCommon().getTotalCount()).isZero();
+            assertThat(row.getBuckets().getNeedHaveSpecific().getTotalCount()).isEqualTo(2);
+        });
+    }
+
+    @Test
+    void usesUnderscorePositionKeyWhenCatalogIdIsMissing() {
+        // Arrange: 2 JD có chuỗi vị trí giống nhau nhưng chưa gán positionCatalogId (JD import cũ)
+        givenOpenJobs(
+                job(1L, "Backend Java", "Backend Java Engineer", "MID"),
+                job(2L, "Backend Java (2)", "Backend Java Engineer", "MID"));
+        givenSkillSets(Map.of(
+                1L, skills(1L, List.of("Java", "SQL"), List.of()),
+                2L, skills(2L, List.of("Java"), List.of())));
+        givenCv("MIDDLE", "Java");
+
+        // Act
+        List<JdRecommendationResponse> result = service.recommend(USER_ID, 10, false);
+
+        // Assert: không fallback chuỗi vị trí tự do ⇒ positionKey "_" và không có phần CHUNG nào
+        assertThat(result).allSatisfy(row -> {
+            assertThat(row.getPositionKey()).isEqualTo("_");
+            assertThat(row.getBuckets().getNeedHaveCommon().getTotalCount()).isZero();
+        });
+        assertThat(result).extracting(JdRecommendationResponse::getGroupId)
+                .containsOnly("NOTHING@_");
     }
 
     @Test
@@ -214,17 +327,19 @@ class JdMatchServiceImplTest {
         // Assert: không nhóm trả 3 dòng; nhóm giữ JD đứng đầu của mỗi khoá goodToHaveKey@positionKey
         assertThat(all).hasSize(3);
         assertThat(grouped).hasSize(2);
-        assertThat(grouped).extracting(JdRecommendationResponse::getGoodToHaveKey)
-                .containsExactly("kubernetes", "redis");
+        assertThat(grouped).extracting(JdRecommendationResponse::getGroupId)
+                .containsExactly("kubernetes@backend java engineer", "redis@backend java engineer");
         assertThat(grouped).extracting(JdRecommendationResponse::getJobId).containsExactly(1L, 3L);
     }
 
     @Test
     void keepsNothingJdsOfDifferentPositionsWhenGrouping() {
-        // Arrange: 2 JD đều không có GOOD TO HAVE nhưng ở 2 vị trí khác nhau
+        // Arrange: 2 JD đều không có GOOD TO HAVE nhưng ở 2 vị trí chuẩn khác nhau
+        givenPositionCatalog(Map.of(POSITION_ID, "backend-java-engineer",
+                OTHER_POSITION_ID, "data-engineer"));
         givenOpenJobs(
-                job(1L, "Backend Java", "Backend Java Engineer", "MID"),
-                job(2L, "Data Engineer", "Data Engineer", "MID"));
+                catalogJob(1L, "Backend Java", POSITION_ID, "MID"),
+                catalogJob(2L, "Data Engineer", OTHER_POSITION_ID, "MID"));
         givenSkillSets(Map.of(
                 1L, skills(1L, List.of("Java"), List.of()),
                 2L, skills(2L, List.of("SQL"), List.of())));
@@ -237,15 +352,18 @@ class JdMatchServiceImplTest {
         assertThat(grouped).hasSize(2);
         assertThat(grouped).extracting(JdRecommendationResponse::getGoodToHaveKey)
                 .containsOnly("NOTHING");
+        assertThat(grouped).extracting(JdRecommendationResponse::getPositionKey)
+                .containsExactlyInAnyOrder("backend java engineer", "data engineer");
     }
 
     @Test
     void appliesLimitAfterGrouping() {
         // Arrange: nhóm "kubernetes" có 2 JD điểm cao hơn, nhóm "redis" chỉ 1 JD điểm thấp hơn
+        givenPositionCatalog(POSITION_ID, "backend-java-engineer");
         givenOpenJobs(
-                job(1L, "A Backend", "Backend Java Engineer", "MID"),
-                job(2L, "B Backend", "Backend Java Engineer", "MID"),
-                job(3L, "C Backend", "Backend Java Engineer", "MID"));
+                catalogJob(1L, "A Backend", POSITION_ID, "MID"),
+                catalogJob(2L, "B Backend", POSITION_ID, "MID"),
+                catalogJob(3L, "C Backend", POSITION_ID, "MID"));
         givenSkillSets(Map.of(
                 1L, skills(1L, List.of("Java"), List.of("Kubernetes")),
                 2L, skills(2L, List.of("Java"), List.of("Kubernetes")),
@@ -264,8 +382,9 @@ class JdMatchServiceImplTest {
     @Test
     void ranksMoreRequirementsFirstWhenScoresAreEqual() {
         // Arrange: JD 8 yêu cầu khớp 4 và JD 2 yêu cầu khớp 1 — cùng 50%
-        JobDescription broad = job(1L, "A Broad Backend", "Backend Java Engineer", "MID");
-        JobDescription narrow = job(2L, "B Narrow Backend", "Backend Java Engineer", "MID");
+        givenPositionCatalog(POSITION_ID, "backend-java-engineer");
+        JobDescription broad = catalogJob(1L, "A Broad Backend", POSITION_ID, "MID");
+        JobDescription narrow = catalogJob(2L, "B Narrow Backend", POSITION_ID, "MID");
         givenOpenJobs(broad, narrow);
         givenSkillSets(Map.of(
                 1L, skills(1L, List.of("Java", "Docker", "Kafka", "Redis",
@@ -276,18 +395,20 @@ class JdMatchServiceImplTest {
         // Act
         List<JdRecommendationResponse> result = service.recommend(USER_ID, 10, false);
 
-        // Assert: bằng điểm thì JD nhiều yêu cầu hơn đứng trước
+        // Assert: bằng điểm thì JD nhiều yêu cầu hơn (needHaveCount + goodToHaveCount) đứng trước
         assertThat(result).extracting(JdRecommendationResponse::getJobId).containsExactly(1L, 2L);
         assertThat(result).extracting(JdRecommendationResponse::getScore).containsExactly(50.0, 50.0);
+        assertThat(result.get(0).getNeedHaveCount() + result.get(0).getGoodToHaveCount()).isEqualTo(8);
     }
 
     @Test
     void breaksFullTiesByTitleThenJobId() {
         // Arrange: 3 JD cùng điểm, cùng số yêu cầu; 2 JD trùng tiêu đề (khác id), 1 JD tiêu đề khác
+        givenPositionCatalog(POSITION_ID, "backend-java-engineer");
         givenOpenJobs(
-                job(9L, "Backend Developer", "Backend Java Engineer", "MID"),
-                job(3L, "Backend Developer", "Backend Java Engineer", "MID"),
-                job(5L, "alpha backend", "Backend Java Engineer", "MID"));
+                catalogJob(9L, "Backend Developer", POSITION_ID, "MID"),
+                catalogJob(3L, "Backend Developer", POSITION_ID, "MID"),
+                catalogJob(5L, "alpha backend", POSITION_ID, "MID"));
         givenSkillSets(Map.of(
                 9L, skills(9L, List.of("Java"), List.of()),
                 3L, skills(3L, List.of("Java"), List.of()),
@@ -305,7 +426,7 @@ class JdMatchServiceImplTest {
 
     @Test
     void rejectsRecommendationWhenCvHasNoSkill() {
-        // Arrange: user chưa upload CV, và trường hợp CV đã scan nhưng không bóc được kỹ năng
+        // Arrange: user chưa upload CV
         when(userCvRepository.findTopByUserIdOrderByUpdatedAtDesc(USER_ID)).thenReturn(Optional.empty());
 
         // Act + Assert: trả 400 để FE nhắc scan CV thay vì danh sách rỗng gây hiểu nhầm
@@ -343,11 +464,12 @@ class JdMatchServiceImplTest {
     }
 
     @Test
-    void returnsDetailWithSameCommonAugmentationAsList() {
+    void returnsDetailWithSameBucketSplitAsList() {
         // Arrange: 2 JD cùng vị trí + level, NEED HAVE chung duy nhất "Java"
+        givenPositionCatalog(POSITION_ID, "backend-java-engineer");
         givenOpenJobs(
-                job(1L, "Backend Java Engineer", "Backend Java Engineer", "MID"),
-                job(2L, "Backend Java Engineer (Data)", "Backend Java Engineer", "MID"));
+                catalogJob(1L, "Backend Java Engineer", POSITION_ID, "MID"),
+                catalogJob(2L, "Backend Java Engineer (Data)", POSITION_ID, "MID"));
         givenSkillSets(Map.of(
                 1L, skills(1L, List.of("Java", "Spring Boot"), List.of("Docker")),
                 2L, skills(2L, List.of("Java", "SQL"), List.of())));
@@ -356,13 +478,14 @@ class JdMatchServiceImplTest {
         // Act
         JdRecommendationResponse detail = service.match(USER_ID, 1L);
 
-        // Assert: chi tiết dùng đúng ngữ cảnh nhóm như danh sách nên commonNeedHave không lệch
+        // Assert: chi tiết dùng đúng ngữ cảnh nhóm như danh sách nên bucket CHUNG không lệch
         assertThat(detail.getJobId()).isEqualTo(1L);
-        assertThat(detail.getCommonNeedHave()).containsExactly("Java");
-        assertThat(detail.getMatchedNeedHave()).containsExactly("Java");
-        assertThat(detail.getMissingNeedHave()).containsExactly("Spring Boot");
-        assertThat(detail.getMatchedGoodToHave()).containsExactly("Docker");
+        assertThat(detail.getBuckets().getNeedHaveCommon().getMatched()).containsExactly("Java");
+        assertThat(detail.getBuckets().getNeedHaveSpecific().getMatched()).isEmpty();
+        assertThat(detail.getBuckets().getNeedHaveSpecific().getMissing()).containsExactly("Spring Boot");
+        assertThat(detail.getBuckets().getGoodToHave().getMatched()).containsExactly("Docker");
         assertThat(detail.getGoodToHaveKey()).isEqualTo("docker");
+        assertThat(detail.isMeetsAllNeedHave()).isFalse();
         assertThat(detail.getLevelGap()).isZero();
         assertThat(detail.getScore()).isCloseTo(57.1, offset(0.01));
     }
@@ -380,8 +503,18 @@ class JdMatchServiceImplTest {
 
     /** Stub danh mục vị trí để service đổi {@code positionCatalogId} thành slug. */
     private void givenPositionCatalog(Long positionId, String slug) {
-        when(positionCatalogRepository.findAllById(any())).thenReturn(List.of(
-                PositionCatalog.builder().id(positionId).title(slug).slug(slug).active(true).build()));
+        givenPositionCatalog(Map.of(positionId, slug));
+    }
+
+    private void givenPositionCatalog(Map<Long, String> slugById) {
+        when(positionCatalogRepository.findAllById(any())).thenReturn(slugById.entrySet().stream()
+                .map(entry -> PositionCatalog.builder()
+                        .id(entry.getKey())
+                        .title(entry.getValue())
+                        .slug(entry.getValue())
+                        .active(true)
+                        .build())
+                .toList());
     }
 
     /** Stub CV hiện tại (cấp bậc mục tiêu + danh sách kỹ năng) như {@code PositionRecommendationServiceImpl} đọc. */
@@ -421,6 +554,11 @@ class JdMatchServiceImplTest {
     /** Bộ kỹ năng của JD với khóa chuẩn hóa giống {@code JdSkillSetServiceImpl}. */
     private JdSkillSetService.View skills(Long jobId, List<String> needHave, List<String> goodToHave) {
         return new JdSkillSetService.View(jobId, refs(needHave), refs(goodToHave), false);
+    }
+
+    /** Bộ kỹ năng suy ra từ {@code requiredSkills} của JD cũ — cờ fallback bật. */
+    private JdSkillSetService.View legacySkills(Long jobId, List<String> needHave) {
+        return new JdSkillSetService.View(jobId, refs(needHave), List.of(), true);
     }
 
     private List<JdSkillRef> refs(List<String> names) {

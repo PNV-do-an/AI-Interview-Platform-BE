@@ -41,7 +41,8 @@ import java.util.stream.Collectors;
  * <ul>
  *   <li>Phần NEED HAVE "chung" được tính lại mỗi lần đọc bằng phép giao tập khóa của các JD cùng
  *       nhóm ({@code positionKey + level}, hạ xuống {@code positionKey} khi nhóm chưa đủ 2 JD) — không
- *       có bảng, cột hay job định kỳ nào, nên thêm/đóng một JD là kết quả đổi ngay.</li>
+ *       có bảng, cột hay job định kỳ nào, nên thêm/đóng một JD là kết quả đổi ngay. JD legacy (bộ kỹ
+ *       năng suy ra từ {@code requiredSkills}) vẫn được chấm điểm nhưng không tham gia phép giao.</li>
  *   <li>Điểm là độ khớp <b>yêu cầu</b> theo trọng số (NEED HAVE 3, GOOD TO HAVE 1), không phải điểm
  *       năng lực; JD chưa có NEED HAVE thì điểm null và xếp cuối thay vì làm hỏng cả danh sách.</li>
  *   <li>Không lọc theo NEED HAVE lẫn level: JD thiếu yêu cầu vẫn được gợi ý kèm cờ cảnh báo.</li>
@@ -70,14 +71,17 @@ public class JdMatchServiceImpl implements JdMatchService {
     private static final int MAX_LIMIT = 50;
 
     /**
-     * Thứ tự xếp hạng tất định: điểm giảm dần (null cuối) → tổng số yêu cầu giảm dần → lệch level
-     * tăng dần (null cuối) → tiêu đề tăng dần → id tăng dần. Không có bước cuối theo id thì hai lần
-     * gọi trên cùng dữ liệu có thể trả thứ tự khác nhau khi các tiêu chí trước bằng hết.
+     * Thứ tự xếp hạng tất định: điểm giảm dần (null cuối) → tổng số yêu cầu ({@code needHaveCount +
+     * goodToHaveCount}) giảm dần → lệch level tăng dần (null cuối) → tiêu đề tăng dần → id tăng dần.
+     * Không có bước cuối theo id thì hai lần gọi trên cùng dữ liệu có thể trả thứ tự khác nhau khi
+     * các tiêu chí trước bằng hết.
      */
     private static final Comparator<JdRecommendationResponse> RANKING_ORDER = Comparator
             .comparing(JdRecommendationResponse::getScore,
                     Comparator.nullsLast(Comparator.<Double>reverseOrder()))
-            .thenComparing(Comparator.comparingInt(JdRecommendationResponse::getRequirementCount).reversed())
+            .thenComparing(Comparator.comparingInt(
+                    (JdRecommendationResponse item) -> item.getNeedHaveCount() + item.getGoodToHaveCount())
+                    .reversed())
             .thenComparingInt(item -> item.getLevelGap() == null ? Integer.MAX_VALUE : Math.abs(item.getLevelGap()))
             .thenComparing(JdRecommendationResponse::getTitle,
                     Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER))
@@ -89,12 +93,12 @@ public class JdMatchServiceImpl implements JdMatchService {
     private final UserCvRepository userCvRepository;
     private final UserSkillRepository userSkillRepository;
 
-    /** Trọng số NEED HAVE; hạ xuống 0 được nhưng khi đó công thức vô nghĩa nên mặc định 3. */
-    @Value("${app.jd-match.need-weight:3}")
+    /** Trọng số NEED HAVE (chung và riêng cùng trọng số); mặc định 3 theo spec D-4. */
+    @Value("${app.jd-match.weights.need-have:3}")
     private int needWeight = 3;
 
     /** Trọng số GOOD TO HAVE — cố ý nhẹ hơn NEED HAVE để kỹ năng bắt buộc quyết định thứ hạng. */
-    @Value("${app.jd-match.good-weight:1}")
+    @Value("${app.jd-match.weights.good-to-have:1}")
     private int goodWeight = 1;
 
     @Override
@@ -186,17 +190,19 @@ public class JdMatchServiceImpl implements JdMatchService {
             JdSkillSetService.View skills = skillSets.get(job.getId());
             List<JdSkillRef> needHave = skills == null ? List.of() : skills.needHave();
             List<JdSkillRef> goodToHave = skills == null ? List.of() : skills.goodToHave();
+            // Cờ fallback đi theo input để bước tính CHUNG biết JD nào không có bộ kỹ năng thật.
+            boolean fallback = skills == null || skills.fallback();
             inputs.add(new JdInput(job, positionKeys.getOrDefault(job.getId(), EMPTY_PART),
-                    normalizeLevel(job.getExperienceLevel()), needHave, goodToHave, keysOf(needHave)));
+                    normalizeLevel(job.getExperienceLevel()), needHave, goodToHave, keysOf(needHave), fallback));
         }
         return inputs;
     }
 
     /**
-     * Khóa vị trí của từng JD: slug trong {@code position_catalog} (nạp một lượt theo
-     * {@code positionCatalogId}), JD chưa gán vị trí chuẩn thì chuẩn hóa chuỗi {@code position}, còn
-     * rỗng thì dùng {@code "_"}. Slug cũng đi qua {@link SkillKeys#normalize} để JD có vị trí chuẩn và
-     * JD chỉ có chuỗi tự do của cùng một vị trí rơi vào cùng nhóm.
+     * Khóa vị trí của từng JD: chỉ lấy slug trong {@code position_catalog} (nạp một lượt theo
+     * {@code positionCatalogId}) và chuẩn hóa bằng {@link SkillKeys#normalize}; JD chưa gán vị trí
+     * chuẩn thì {@code "_"}. Không dùng chuỗi {@code position} tự do vì hai chuỗi khác nhau có thể
+     * nói về hai vị trí khác nhau — gom nhầm sẽ làm phần CHUNG sai ngay từ dữ liệu.
      */
     private Map<Long, String> positionKeys(List<JobDescription> jobs) {
         List<Long> catalogIds = jobs.stream()
@@ -213,9 +219,6 @@ public class JdMatchServiceImpl implements JdMatchService {
         Map<Long, String> keys = new LinkedHashMap<>();
         for (JobDescription job : jobs) {
             String key = job.getPositionCatalogId() == null ? null : slugById.get(job.getPositionCatalogId());
-            if (!hasText(key)) {
-                key = SkillKeys.normalize(job.getPosition());
-            }
             keys.put(job.getId(), hasText(key) ? key : EMPTY_PART);
         }
         return keys;
@@ -227,16 +230,24 @@ public class JdMatchServiceImpl implements JdMatchService {
      * <p>Nhóm chặt là {@code positionKey + level}; nhóm chỉ có 1 JD thì hạ xuống gom theo
      * {@code positionKey} để hai JD cùng vị trí khác level vẫn có phần chung. JD chưa gán vị trí, và
      * nhóm vẫn chưa đủ 2 JD, thì toàn bộ NEED HAVE là RIÊNG.</p>
+     *
+     * <p>Chỉ JD có bộ kỹ năng thật (do STAFF nhập) mới vào phép giao: kỹ năng của JD legacy là suy ra
+     * từ chuỗi {@code requiredSkills} cũ nên nếu tính vào thì một JD import ẩu có thể làm cả nhóm mất
+     * phần CHUNG. Nhóm còn dưới 2 JD sau khi loại fallback thì CHUNG rỗng.</p>
      */
     private Map<Long, Set<String>> commonNeedHaveKeys(List<JdInput> inputs) {
         Map<Long, Set<String>> common = new LinkedHashMap<>();
-        Map<String, List<JdInput>> byPositionLevel = new LinkedHashMap<>();
+        List<JdInput> eligible = new ArrayList<>();
         for (JdInput input : inputs) {
             common.put(input.job().getId(), Set.of());
-            if (EMPTY_PART.equals(input.positionKey())) {
-                // Chưa gán vị trí: không gom nhóm, tránh việc hai JD khác nhau cùng nhận một phần CHUNG.
-                continue;
+            if (!input.fallback() && !EMPTY_PART.equals(input.positionKey())) {
+                // Chưa gán vị trí chuẩn thì không gom nhóm, tránh hai JD khác nhau nhận chung một phần CHUNG.
+                eligible.add(input);
             }
+        }
+
+        Map<String, List<JdInput>> byPositionLevel = new LinkedHashMap<>();
+        for (JdInput input : eligible) {
             byPositionLevel.computeIfAbsent(input.positionKey() + KEY_SEPARATOR + input.level(),
                     key -> new ArrayList<>()).add(input);
         }
@@ -257,13 +268,11 @@ public class JdMatchServiceImpl implements JdMatchService {
         }
 
         Map<String, List<JdInput>> byPosition = new LinkedHashMap<>();
-        for (JdInput input : inputs) {
-            if (!EMPTY_PART.equals(input.positionKey())) {
-                byPosition.computeIfAbsent(input.positionKey(), key -> new ArrayList<>()).add(input);
-            }
+        for (JdInput input : eligible) {
+            byPosition.computeIfAbsent(input.positionKey(), key -> new ArrayList<>()).add(input);
         }
         for (JdInput input : withoutGroup) {
-            List<JdInput> group = byPosition.getOrDefault(input.positionKey(), List.of(input));
+            List<JdInput> group = byPosition.getOrDefault(input.positionKey(), List.of());
             if (group.size() >= 2) {
                 common.put(input.job().getId(), intersectNeedKeys(group));
             }
@@ -283,29 +292,44 @@ public class JdMatchServiceImpl implements JdMatchService {
         return intersection;
     }
 
+    /**
+     * Dựng một dòng gợi ý: tách NEED HAVE thành phần CHUNG / RIÊNG và phân loại khớp/thiếu cho từng
+     * rổ, để FE hiển thị đúng “vì sao JD này khớp” thay vì một con số điểm không giải thích được.
+     */
     private JdRecommendationResponse toResponse(JdInput input, Set<String> commonKeys, CvProfile profile) {
-        List<String> matchedNeed = new ArrayList<>();
-        List<String> missingNeed = new ArrayList<>();
-        List<String> commonNeed = new ArrayList<>();
+        List<String> commonMatched = new ArrayList<>();
+        List<String> commonMissing = new ArrayList<>();
+        List<String> specificMatched = new ArrayList<>();
+        List<String> specificMissing = new ArrayList<>();
         for (JdSkillRef ref : input.needHave()) {
-            if (profile.skillKeys().contains(ref.getKey())) {
-                matchedNeed.add(ref.getName());
-            } else {
-                missingNeed.add(ref.getName());
-            }
+            boolean matched = profile.skillKeys().contains(ref.getKey());
             if (commonKeys.contains(ref.getKey())) {
-                commonNeed.add(ref.getName());
+                if (matched) {
+                    commonMatched.add(ref.getName());
+                } else {
+                    commonMissing.add(ref.getName());
+                }
+            } else if (matched) {
+                specificMatched.add(ref.getName());
+            } else {
+                specificMissing.add(ref.getName());
             }
         }
-        List<String> matchedGood = new ArrayList<>();
+        List<String> goodMatched = new ArrayList<>();
+        List<String> goodMissing = new ArrayList<>();
         for (JdSkillRef ref : input.goodToHave()) {
             if (profile.skillKeys().contains(ref.getKey())) {
-                matchedGood.add(ref.getName());
+                goodMatched.add(ref.getName());
+            } else {
+                // GOOD TO HAVE còn thiếu chỉ là gợi ý học thêm, không phải điều kiện đạt yêu cầu.
+                goodMissing.add(ref.getName());
             }
         }
 
         int needCount = input.needHave().size();
         int goodCount = input.goodToHave().size();
+        int matchedNeedCount = commonMatched.size() + specificMatched.size();
+        String goodToHaveKey = goodToHaveKey(input.goodToHave());
         return JdRecommendationResponse.builder()
                 .jobId(input.job().getId())
                 .title(input.job().getTitle())
@@ -313,15 +337,20 @@ public class JdMatchServiceImpl implements JdMatchService {
                 .position(input.job().getPosition())
                 .positionKey(input.positionKey())
                 .level(displayLevel(input.job().getExperienceLevel()))
+                .targetLevel(profile.targetLevel())
                 .levelGap(LevelRank.gap(input.level(), profile.targetLevel()))
-                .score(score(needCount, matchedNeed.size(), goodCount, matchedGood.size()))
-                .matchedNeedHave(matchedNeed)
-                .missingNeedHave(missingNeed)
-                .commonNeedHave(commonNeed)
-                .matchedGoodToHave(matchedGood)
-                .meetsAllNeedHave(missingNeed.isEmpty())
-                .goodToHaveKey(goodToHaveKey(input.goodToHave()))
-                .requirementCount(needCount + goodCount)
+                .score(score(needCount, matchedNeedCount, goodCount, goodMatched.size()))
+                .meetsAllNeedHave(commonMissing.isEmpty() && specificMissing.isEmpty())
+                .goodToHaveKey(goodToHaveKey)
+                // groupId trả cả khi group=false: FE đổi cách hiển thị không phải gọi lại API.
+                .groupId(goodToHaveKey + GROUP_SEPARATOR + input.positionKey())
+                .needHaveCount(needCount)
+                .goodToHaveCount(goodCount)
+                .buckets(JdRecommendationResponse.Buckets.builder()
+                        .needHaveCommon(JdRecommendationResponse.SkillBucket.of(commonMatched, commonMissing))
+                        .needHaveSpecific(JdRecommendationResponse.SkillBucket.of(specificMatched, specificMissing))
+                        .goodToHave(JdRecommendationResponse.SkillBucket.of(goodMatched, goodMissing))
+                        .build())
                 .build();
     }
 
@@ -357,7 +386,7 @@ public class JdMatchServiceImpl implements JdMatchService {
     private List<JdRecommendationResponse> collapseByGroup(List<JdRecommendationResponse> ranked) {
         Map<String, JdRecommendationResponse> byGroup = new LinkedHashMap<>();
         for (JdRecommendationResponse item : ranked) {
-            byGroup.putIfAbsent(item.getGoodToHaveKey() + GROUP_SEPARATOR + item.getPositionKey(), item);
+            byGroup.putIfAbsent(item.getGroupId(), item);
         }
         return new ArrayList<>(byGroup.values());
     }
@@ -391,8 +420,8 @@ public class JdMatchServiceImpl implements JdMatchService {
     private record CvProfile(Set<String> skillKeys, String targetLevel) {
     }
 
-    /** Một JD đã sẵn sàng chấm điểm: khóa nhóm, bộ kỹ năng và tập khóa NEED HAVE để tính giao. */
+    /** Một JD đã sẵn sàng chấm điểm: khóa nhóm, bộ kỹ năng, tập khóa NEED HAVE và cờ dữ liệu legacy. */
     private record JdInput(JobDescription job, String positionKey, String level, List<JdSkillRef> needHave,
-                           List<JdSkillRef> goodToHave, Set<String> needKeys) {
+                           List<JdSkillRef> goodToHave, Set<String> needKeys, boolean fallback) {
     }
 }

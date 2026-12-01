@@ -12,7 +12,7 @@ param([string]$SourceList = '')
 # và tự kiểm tra lại constructor sau khi build.
 #
 # Dùng:
-#   .\rebuild-main.ps1                       # danh sách mặc định (Batch 2: OAuth R1)
+#   .\rebuild-main.ps1                       # danh sách mặc định (feature 013 JD bucket recommend)
 #   .\rebuild-main.ps1 -SourceList 'src/main/java/.../A.java,src/main/java/.../B.java'
 $ErrorActionPreference = 'Stop'
 
@@ -31,13 +31,18 @@ if (-not (Test-Path $lombok)) {
   exit 1
 }
 
-# Danh sach mac dinh = nhung file src/main da sua trong Batch 2 (refactor R1).
+# Danh sach mac dinh = nhung file src/main da sua cho feature 013 (JD bucket recommend + review fix).
 if ([string]::IsNullOrWhiteSpace($SourceList)) {
   $SourceList = @(
-    'src/main/java/com/aiinterview/platform/config/HttpClientConfig.java',
-    'src/main/java/com/aiinterview/platform/service/auth/impl/GoogleAuthInterfaceImpl.java',
-    'src/main/java/com/aiinterview/platform/service/auth/impl/GithubAuthInterfaceImpl.java',
-    'src/main/java/com/aiinterview/platform/service/auth/impl/SsoAuthInterfaceImpl.java'
+    'src/main/java/com/aiinterview/platform/common/util/JobTextSanitizer.java',
+    'src/main/java/com/aiinterview/platform/model/dto/request/AdminJdRequest.java',
+    'src/main/java/com/aiinterview/platform/model/dto/response/AdminJdResponse.java',
+    'src/main/java/com/aiinterview/platform/model/dto/response/JdRecommendationResponse.java',
+    'src/main/java/com/aiinterview/platform/model/dto/response/JdScreeningReport.java',
+    'src/main/java/com/aiinterview/platform/service/admin/impl/AdminJdServiceImpl.java',
+    'src/main/java/com/aiinterview/platform/service/job/impl/JdMatchServiceImpl.java',
+    'src/main/java/com/aiinterview/platform/service/job/impl/JdSkillSetServiceImpl.java',
+    'src/main/java/com/aiinterview/platform/service/job/impl/PositionOptionServiceImpl.java'
   ) -join ','
 }
 
