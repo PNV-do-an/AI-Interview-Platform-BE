@@ -19,6 +19,13 @@ public interface JobDescriptionRepository extends JpaRepository<JobDescription, 
 
     Page<JobDescription> findByEmployerAndDeletedAtIsNull(User employer, Pageable pageable);
 
+    /**
+     * Toàn bộ JD theo trạng thái, bỏ bản ghi đã xoá mềm. Sắp theo id để thứ tự trả về tất định —
+     * phần NEED HAVE "chung" và thứ hạng gợi ý tính trên danh sách này nên không được phụ thuộc
+     * thứ tự bản ghi trong DB.
+     */
+    List<JobDescription> findByStatusAndDeletedAtIsNullOrderByIdAsc(JobStatus status);
+
     @Query("""
             SELECT j FROM JobDescription j
             WHERE j.deletedAt IS NULL
