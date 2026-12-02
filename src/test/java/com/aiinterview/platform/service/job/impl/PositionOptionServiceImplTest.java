@@ -96,14 +96,14 @@ class PositionOptionServiceImplTest {
     @Test
     void optionsEscapesLikeWildcardsInSearchTerm() {
         // Arrange: người dùng gõ đúng ký tự đại diện của LIKE — nếu không escape thì thành quét cả bảng
-        when(positionCatalogRepository.search(eq("100\\%\\_done\\\\"), eq(true), any(Pageable.class)))
+        when(positionCatalogRepository.search(eq("100!%!_done\\"), eq(true), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of()));
 
         // Act
         service.options("  100%_done\\  ", 20);
 
-        // Assert: \\ → \\\\, % → \\%, _ → \\_ trước khi đưa vào câu truy vấn
-        verify(positionCatalogRepository).search(eq("100\\%\\_done\\\\"), eq(true), any(Pageable.class));
+        // Assert: chỉ % và _ được escape bằng '!'; dấu \\ là ký tự thường khi dùng escape '!'
+        verify(positionCatalogRepository).search(eq("100!%!_done\\"), eq(true), any(Pageable.class));
     }
 
     @Test

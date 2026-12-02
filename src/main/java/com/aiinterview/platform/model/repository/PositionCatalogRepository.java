@@ -31,8 +31,15 @@ public interface PositionCatalogRepository extends JpaRepository<PositionCatalog
     @Query("select distinct p from PositionCatalog p left join fetch p.requiredSkills where p.id = :id")
     Optional<PositionCatalog> findWithSkillsById(@Param("id") Long id);
 
+    /**
+     * Dropdown vị trí: lọc theo tên (không phân biệt hoa/thường) và cờ hoạt động.
+     *
+     * <p>{@code escape '!'} phải khớp với cách {@code PositionOptionServiceImpl.toSearchTerm} escape
+     * {@code %}, {@code _} và chính {@code !}: thiếu mệnh đề này thì {@code q=100%} vẫn thành wildcard
+     * và quét cả bảng.</p>
+     */
     @Query("select p from PositionCatalog p "
-            + "where (:search is null or lower(p.title) like lower(concat('%', :search, '%'))) "
+            + "where (:search is null or lower(p.title) like lower(concat('%', :search, '%')) escape '!') "
             + "and (:active is null or p.active = :active)")
     Page<PositionCatalog> search(@Param("search") String search,
                                  @Param("active") Boolean active,

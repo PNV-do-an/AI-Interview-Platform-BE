@@ -50,6 +50,10 @@ public class PositionOptionServiceImpl implements PositionOptionService {
      * Chuẩn hóa từ khóa cho dropdown: trim, cắt còn tối đa 100 ký tự và escape ký tự đại diện của
      * LIKE. Không escape thì {@code q=%} biến câu truy vấn thành quét toàn bảng còn {@code q=_} khớp
      * mọi tên một ký tự — kết quả sai và tốn tài nguyên.
+     *
+     * <p>Ký tự escape là {@code !} thay vì dấu gạch chéo ngược: JPQL coi gạch chéo ngược là ký tự
+     * escape của chính chuỗi literal nên rất dễ sai giữa các DB. Câu truy vấn tương ứng khai báo
+     * {@code escape '!'} ({@code PositionCatalogRepository.search}).</p>
      */
     private String toSearchTerm(String query) {
         if (query == null || query.isBlank()) {
@@ -59,7 +63,8 @@ public class PositionOptionServiceImpl implements PositionOptionService {
         if (trimmed.length() > MAX_QUERY_LENGTH) {
             trimmed = trimmed.substring(0, MAX_QUERY_LENGTH);
         }
-        return trimmed.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        // Thứ tự bắt buộc: escape chính ký tự escape trước, nếu không "!%" sẽ bị nhân đôi sai.
+        return trimmed.replace("!", "!!").replace("%", "!%").replace("_", "!_");
     }
 
     private PositionOptionsResponse.Option toOption(PositionCatalog position) {
