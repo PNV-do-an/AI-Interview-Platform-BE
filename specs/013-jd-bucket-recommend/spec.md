@@ -29,7 +29,7 @@ dùng để không phải so lại phần chung cho từng JD. Nó **không đư
 | D-8 | STAFF nhập JD qua API mới `POST/PUT /api/v1/admin/jds`; import TopCV/ITviec mở thêm cho STAFF |
 | D-9 | Vị trí + level nhập bằng **dropdown** từ danh mục chuẩn (`GET /api/v1/positions/options`) |
 | D-10 | `job_descriptions.position_catalog_id BIGINT NULL` là liên kết tới danh mục (vị trí là thuộc tính của JD); cột `position` (chuỗi) giữ nguyên cho FE cũ |
-| D-11 | JD do STAFF tạo có `status = OPEN` ngay (giống import hiện tại), không qua vòng duyệt; request được phép gửi `status`; `employer` = STAFF đang đăng nhập (tiền lệ `TopCvImportServiceImpl`) |
+| D-11 | JD do STAFF tạo có `status = OPEN` ngay (giống import hiện tại), không qua vòng duyệt; **chỉ ADMIN** được gửi `status` khác `OPEN`, STAFF gửi lên sẽ nhận `403`; STAFF chỉ sửa JD do chính mình đăng (JD của người khác trả `404`), ADMIN sửa mọi JD; `employer` = STAFF đang đăng nhập (tiền lệ `TopCvImportServiceImpl`) |
 
 ## User Stories
 

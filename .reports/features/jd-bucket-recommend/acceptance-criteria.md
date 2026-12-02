@@ -46,17 +46,29 @@
   (`java`, `rest api`), `name` lấy theo lần xuất hiện đầu tiên.
 - **AC-05** Given role `ROLE_USER` gọi `POST /api/v1/admin/jds` Then `403`; Given `ROLE_STAFF` Then `201`,
   JD có `status = OPEN` ngay (không qua duyệt), `employer` là chính STAFF đó và `positionCatalogId`
-  lưu đúng vị trí chọn từ dropdown; Given STAFF gửi kèm `status = DRAFT` Then JD lưu đúng `DRAFT`.
+  lưu đúng vị trí chọn từ dropdown; Given STAFF gửi kèm `status = DRAFT` Then `403` (chỉ ADMIN đặt
+  trạng thái — AC-36).
 - **AC-06** Given STAFF gọi `POST /api/v1/admin/jobs/import/topcv/auto` Then được phép (không còn ADMIN-only);
   JD import về chưa có `jd_skill_set` ⇒ response có cảnh báo "cần bổ sung bộ kỹ năng".
-- **AC-31** Given JD `42` do STAFF A đăng, STAFF B gọi `PUT /api/v1/admin/jds/42` Then `403`
-  (`"Bạn chỉ sửa được JD do mình đăng"`); Given ADMIN gọi cùng request Then `200` (sửa được mọi JD).
+- **AC-31** Given JD `42` do STAFF A đăng, STAFF B gọi `PUT /api/v1/admin/jds/42` Then `404`
+  (`"Không tìm thấy JD: 42"`) — không xác nhận id đó có thật; Given ADMIN gọi cùng request Then `200`
+  (sửa được mọi JD).
 - **AC-32** Given STAFF tạo JD qua `POST /api/v1/admin/jds` Then JD có `aiSafetyScore` khác null và có
-  đúng 1 `job_moderation_records` với `action = APPROVED`, `actorRole = STAFF`; response có
+  đúng 1 `job_moderation_records` với `action = PUBLISHED`, `actorRole = STAFF`; response có
   `moderation.checks[]` (mỗi phần tử `key`, `label`, `passed`, `note`) và `moderation.safetyScore` khớp
   `aiSafetyScore`. `status` vẫn `OPEN` — không phát sinh vòng duyệt.
 - **AC-33** Given `title` hoặc `description` chứa `<script>alert(1)</script>` Then nội dung lưu vào DB
   không còn thẻ/nội dung script (đã strip trước khi ghi), tên kỹ năng cũng được strip tương tự.
+  Payload mã hoá entity (`&#60;img src=x onerror=…&#62;`, `&lt;script&gt;`, `&amp;lt;script&amp;gt;`)
+  và thẻ không đóng (`<img src=x onerror=1`) cũng phải bị dọn; `a < b`, `C#`, `C++` giữ nguyên.
+- **AC-34** Given STAFF B gọi `PUT /api/v1/jobs/{id}` trên JD của STAFF A Then bị từ chối (`400`
+  `"Bạn không có quyền thao tác trên tin tuyển dụng này"`); chủ JD và ADMIN vẫn sửa được.
+- **AC-35** Given STAFF/ADMIN tự đăng JD qua `POST/PUT /api/v1/admin/jds` Then lịch sử kiểm duyệt có
+  `action = PUBLISHED` và `countByAction(APPROVED)` **không** tăng (APPROVED chỉ dành cho quyết định duyệt thật).
+- **AC-36** Given STAFF gửi `status` khác `OPEN` (DRAFT/CLOSED/PENDING_APPROVAL) Then `403`
+  `"Chỉ ADMIN được đặt trạng thái JD"`; Given ADMIN gửi cùng giá trị Then `200` và giữ đúng trạng thái.
+- **AC-37** Given `location`/`salaryRange`/`employmentType` chứa thẻ HTML Then bị strip trước khi lưu;
+  chuỗi rỗng sau strip lưu `null` (ba trường tuỳ chọn, không ném `400`).
 
 ### B. Dropdown vị trí / level
 
