@@ -1,6 +1,7 @@
 package com.aiinterview.platform.service.job.impl;
 
 import com.aiinterview.platform.common.exception.BadRequestException;
+import com.aiinterview.platform.common.exception.ForbiddenException;
 import com.aiinterview.platform.common.exception.ResourceNotFoundException;
 import com.aiinterview.platform.model.dto.request.JobRequest;
 import com.aiinterview.platform.model.dto.request.JobReviewRequest;
@@ -437,7 +438,7 @@ public class JobServiceImpl implements JobService {
         User current = SecurityUtils.getCurrentUser(userRepository);
         JobDescription job = findJobOrThrow(jobId);
         if (!canManage(job, current)) {
-            throw new BadRequestException("Bạn không có quyền thao tác trên tin tuyển dụng này");
+            throw new ForbiddenException("Bạn không có quyền thao tác trên tin tuyển dụng này");
         }
         return job;
     }

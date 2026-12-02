@@ -1,6 +1,7 @@
 package com.aiinterview.platform.service.job.impl;
 
 import com.aiinterview.platform.common.exception.BadRequestException;
+import com.aiinterview.platform.common.exception.ForbiddenException;
 import com.aiinterview.platform.common.exception.ResourceNotFoundException;
 import com.aiinterview.platform.model.dto.request.JobRequest;
 import com.aiinterview.platform.model.dto.request.JobReviewRequest;
@@ -133,7 +134,7 @@ class JobServiceImplTest {
 
         // Act & Assert: check ownership ap dung cho ca employer lan admin
         assertThatThrownBy(() -> service.updateJob(JOB_ID, request()))
-                .isInstanceOf(BadRequestException.class)
+                .isInstanceOf(ForbiddenException.class)
                 .hasMessage("Bạn không có quyền thao tác trên tin tuyển dụng này");
 
         // Assert: khong ghi gi
@@ -430,7 +431,7 @@ class JobServiceImplTest {
 
         // Act & Assert: khong duoc doc du lieu ung vien cua tin nguoi khac
         assertThatThrownBy(() -> service.getMatchingCandidates(JOB_ID))
-                .isInstanceOf(BadRequestException.class)
+                .isInstanceOf(ForbiddenException.class)
                 .hasMessage("Bạn không có quyền thao tác trên tin tuyển dụng này");
 
         // Assert: chan truoc khi goi MatchingService
