@@ -72,16 +72,29 @@ class JobTextSanitizerTest {
     }
 
     @Test
-    @DisplayName("Thẻ không có dấu đóng bị cắt từ '<' tới hết chuỗi")
-    void cutsUnclosedTagFromOpeningBracket() {
+    @DisplayName("Thẻ không có dấu đóng chỉ bị bỏ dấu '<', phần chữ vẫn còn")
+    void cutsBracketOfUnclosedTagButKeepsText() {
         // Arrange: thiếu '>' nên regex thẻ không khớp
         String payload = "<img src=x onerror=1";
 
         // Act
         String result = JobTextSanitizer.stripTags(payload);
 
-        // Assert
-        assertThat(result).isEmpty();
+        // Assert: không còn '<' để trình duyệt dựng thẻ, phần nội dung không bị xoá oan
+        assertThat(result).doesNotContain("<").contains("img src=x onerror=1");
+    }
+
+    @Test
+    @DisplayName("Dấu nhỏ hơn đứng sát chữ chỉ mất ký tự '<', không mất đuôi câu")
+    void keepsTailWhenLessThanIsFollowedByLetter() {
+        // Arrange: "a<b" là văn bản thường, "R&D <Dev" là thẻ mở nhưng không có '>'
+        // Act
+        String compact = JobTextSanitizer.stripTags("a<b");
+        String sentence = JobTextSanitizer.stripTags("R&D <Dev");
+
+        // Assert: đuôi câu được giữ, chỉ ký tự mở thẻ bị loại
+        assertThat(compact).isEqualTo("ab");
+        assertThat(sentence).isEqualTo("R&D Dev");
     }
 
     @Test

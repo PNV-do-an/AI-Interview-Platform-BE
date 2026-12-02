@@ -77,19 +77,20 @@ public final class JobTextSanitizer {
     }
 
     /**
-     * Cắt từ dấu {@code <} đầu tiên trông như mở thẻ (ký tự ngay sau là chữ cái, {@code /} hoặc
-     * {@code !}) cho tới hết chuỗi. Dấu nhỏ hơn dùng như toán tử ({@code a < b}) được giữ nguyên.
+     * Bỏ dấu {@code <} còn sốt lại của thẻ không đóng. Chỉ xoá ký tự mở thẻ, giữ nguyên phần chữ
+     * phía sau: {@code <img src=x onerror=1} thành chữ vô hại và {@code a<b} không bị mất đuôi.
      */
     private static String dropUnclosedTag(String value) {
+        StringBuilder cleaned = new StringBuilder(value.length());
         for (int i = 0; i < value.length(); i++) {
-            if (value.charAt(i) != '<' || i + 1 >= value.length()) {
-                continue;
-            }
-            char next = value.charAt(i + 1);
-            if (Character.isLetter(next) || next == '/' || next == '!') {
-                return value.substring(0, i);
+            char current = value.charAt(i);
+            char next = i + 1 < value.length() ? value.charAt(i + 1) : 0;
+            boolean opensTag = current == '<'
+                    && (Character.isLetter(next) || next == '/' || next == '!');
+            if (!opensTag) {
+                cleaned.append(current);
             }
         }
-        return value;
+        return cleaned.toString();
     }
 }

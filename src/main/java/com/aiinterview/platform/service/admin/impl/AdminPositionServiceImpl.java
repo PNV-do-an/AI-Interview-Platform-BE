@@ -44,7 +44,11 @@ public class AdminPositionServiceImpl implements AdminPositionService {
                 Math.max(0, page),
                 Math.max(1, Math.min(size, 100)),
                 Sort.by(Sort.Direction.DESC, "createdAt"));
-        String searchParam = search == null || search.isBlank() ? null : search.trim();
+        // Truy vấn catalog khai báo `escape '!'` nên ký tự này phải được nhân đôi, nếu không
+        // tìm "Dev!" sẽ biến pattern thành escape của ký tự kế tiếp.
+        String searchParam = search == null || search.isBlank()
+                ? null
+                : search.trim().replace("!", "!!");
         return positionCatalogRepository.search(searchParam, active, pageable).map(this::toResponse);
     }
 
