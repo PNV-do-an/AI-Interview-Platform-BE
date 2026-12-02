@@ -17,6 +17,17 @@ public interface JobDescriptionRepository extends JpaRepository<JobDescription, 
 
     Optional<JobDescription> findByIdAndDeletedAtIsNull(Long id);
 
+    /**
+     * Tra cứu JD theo cặp (id, chủ sở hữu) — dùng khi người gọi KHÔNG phải ADMIN.
+     *
+     * <p>JD của người khác phải trả về rỗng để tầng service ném 404 giống hệt "không tồn tại",
+     * thay vì 403 vốn xác nhận id đó có thật trên hệ thống.</p>
+     */
+    @Query("SELECT j FROM JobDescription j WHERE j.id = :id AND j.deletedAt IS NULL "
+            + "AND j.employer.id = :employerId")
+    Optional<JobDescription> findByIdAndDeletedAtIsNullAndEmployer_Id(@Param("id") Long id,
+                                                                      @Param("employerId") Long employerId);
+
     Page<JobDescription> findByEmployerAndDeletedAtIsNull(User employer, Pageable pageable);
 
     /**

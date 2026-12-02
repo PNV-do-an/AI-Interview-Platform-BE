@@ -64,6 +64,9 @@ public class AdminJdRequest {
     @Size(max = 20000, message = "Yêu cầu tối đa 20000 ký tự")
     private String requirements;
 
-    /** Mặc định OPEN; gửi kèm khi STAFF muốn giữ JD ở trạng thái khác. */
+    /**
+     * Mặc định OPEN. STAFF chỉ được gửi {@code null} hoặc {@code OPEN} — trạng thái khác là quyền
+     * của ADMIN (D-11), gửi lên sẽ nhận 403.
+     */
     private JobStatus status;
 }

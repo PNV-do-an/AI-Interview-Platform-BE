@@ -9,12 +9,22 @@ import java.util.regex.Pattern;
  *
  * <p>JD được nhập qua API nên không thể tin nội dung là chữ thuần: nếu FE không escape khi
  * hiển thị, một thẻ {@code <script>} nằm trong tiêu đề hay mô tả sẽ thành lỗ hổng stored XSS cho
- * mọi ứng viên đọc tin. Cách xử lý giữ đúng tinh thần bộ bóc tách của luồng cào JD TopCV/ITviec
- * ({@code TopCvImportServiceImpl.stripHtml}): bỏ hẳn khối script/style, đổi thẻ còn lại thành
- * xuống dòng, giải mã entity HTML rồi gộp khoảng trắng thừa — tức là giữ nội dung đọc được, chỉ
- * loại phần nguy hiểm.</p>
+ * mọi ứng viên đọc tin.</p>
+ *
+ * <p>Thứ tự xử lý là phần dễ sai nhất: bỏ thẻ rồi mới giải mã entity thì {@code &#60;img
+ * src=x onerror=…&#62;} thoát ra thành thẻ thật. Vì vậy mỗi vòng lặp <b>giải mã entity trước</b>
+ * rồi mới bỏ thẻ, và lặp tối đa {@value #MAX_PASSES} lần để dọn cả entity lồng nhau
+ * ({@code &amp;lt;script&amp;gt;}). Sau vòng lặp, phần đuôi của thẻ không đóng (ví dụ
+ * {@code <img src=x onerror=…} không có {@code >}) bị cắt bỏ.</p>
+ *
+ * <p><b>Đây chỉ là phòng thủ best-effort phía server.</b> Không có bộ lọc chuỗi nào đúng cho mọi
+ * ngữ cảnh HTML, nên FE vẫn phải render nội dung JD dạng text (không gán vào {@code innerHTML}),
+ * coi mọi giá trị trả về như chuỗi đã escape.</p>
  */
 public final class JobTextSanitizer {
+
+    /** Số vòng giải mã + bỏ thẻ; đủ cho các payload entity lồng nhau mà không lặp vô hạn. */
+    private static final int MAX_PASSES = 3;
 
     /** Khối script/style bị bỏ cả nội dung, không chỉ bỏ thẻ. */
     private static final Pattern SCRIPT_BLOCK = Pattern.compile("(?is)<script.*?</script>");
@@ -38,14 +48,48 @@ public final class JobTextSanitizer {
         if (value == null) {
             return null;
         }
-        String withoutScripts = STYLE_BLOCK.matcher(SCRIPT_BLOCK.matcher(value).replaceAll(" ")).replaceAll(" ");
-        String text = TAG.matcher(withoutScripts).replaceAll("\n");
-        // Giải mã sau khi bỏ thẻ: &lt;b&gt; là chữ người dùng gõ, không phải thẻ cần bỏ.
-        text = HtmlUtils.htmlUnescape(text);
+        String text = value;
+        for (int pass = 0; pass < MAX_PASSES; pass++) {
+            // Giải mã trước: &lt;script&gt; là thẻ thật sau khi giải mã, phải bị bỏ ở chính vòng này.
+            String legacy = HtmlUtils.htmlUnescape(text);
+            String stripped = stripOnce(legacy);
+            // So với chính đầu vào của vòng: vòng chỉ giải mã mà không bỏ được gì thì chuỗi vẫn đã
+            // đổi, phải lặp tiếp để dọn payload mã hoá hai lần (&amp;lt;script&amp;gt;).
+            if (stripped.equals(text)) {
+                break;
+            }
+            text = stripped;
+        }
+        // Thẻ không đóng không lọt vào TAG (thiếu '>') nên phải cắt riêng, nếu không nó nằm lại
+        // nguyên trong JD và chỉ chờ FE render sai là thành XSS.
+        text = dropUnclosedTag(text);
         text = text.replace('\u00a0', ' ');
         text = INLINE_SPACES.matcher(text).replaceAll(" ");
         text = SPACES_AROUND_NEWLINE.matcher(text).replaceAll("\n");
         text = REPEATED_NEWLINES.matcher(text).replaceAll("\n\n");
         return text.trim();
+    }
+
+    /** Một lượt: bỏ khối script/style, đổi thẻ còn lại thành xuống dòng. */
+    private static String stripOnce(String value) {
+        String withoutScripts = STYLE_BLOCK.matcher(SCRIPT_BLOCK.matcher(value).replaceAll(" ")).replaceAll(" ");
+        return TAG.matcher(withoutScripts).replaceAll("\n");
+    }
+
+    /**
+     * Cắt từ dấu {@code <} đầu tiên trông như mở thẻ (ký tự ngay sau là chữ cái, {@code /} hoặc
+     * {@code !}) cho tới hết chuỗi. Dấu nhỏ hơn dùng như toán tử ({@code a < b}) được giữ nguyên.
+     */
+    private static String dropUnclosedTag(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (value.charAt(i) != '<' || i + 1 >= value.length()) {
+                continue;
+            }
+            char next = value.charAt(i + 1);
+            if (Character.isLetter(next) || next == '/' || next == '!') {
+                return value.substring(0, i);
+            }
+        }
+        return value;
     }
 }

@@ -414,12 +414,17 @@ public class JobServiceImpl implements JobService {
         job.setAiQuestionFocusAreas(request.getAiQuestionFocusAreas());
     }
 
+    /**
+     * Chủ tin hoặc ADMIN. STAFF <b>không</b> nằm trong nhóm này: quyền của STAFF là kiểm duyệt
+     * ({@link #reviewJob}), không phải sửa/xoá tin của employer khác. Gộp STAFF vào đây sẽ cho phép
+     * bất kỳ tài khoản STAFF nào ghi đè JD chỉ bằng cách đoán id.
+     */
     private boolean canManage(JobDescription job, User current) {
         if (current == null) {
             current = SecurityUtils.getCurrentUser(userRepository);
         }
         boolean isOwner = job.getEmployer().getId().equals(current.getId());
-        boolean isAdmin = current.getRole() == Role.ROLE_ADMIN || current.getRole() == Role.ROLE_STAFF;
+        boolean isAdmin = current.getRole() == Role.ROLE_ADMIN;
         return isOwner || isAdmin;
     }
 

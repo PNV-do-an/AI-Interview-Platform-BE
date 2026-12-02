@@ -109,24 +109,45 @@ class AdminJdServiceImplTest {
     }
 
     @Test
-    void createKeepsStatusSentByStaff() {
-        // Arrange: STAFF muốn giữ JD ở DRAFT để bổ sung sau
+    void createRejectsStatusOtherThanOpenForStaff() {
+        // Arrange: STAFF tự đặt DRAFT/CLOSED là quyền của ADMIN (D-11)
         givenActivePosition();
         when(userRepository.findByEmail(STAFF_EMAIL)).thenReturn(Optional.of(staff));
+
+        // Act + Assert: chặn trước khi ghi bất cứ thứ gì
+        assertThatThrownBy(() -> service.create(request(JobStatus.DRAFT)))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessage("Chỉ ADMIN được đặt trạng thái JD");
+        verifyNoInteractions(jobDescriptionRepository, jdSkillSetService, moderationRecordRepository);
+    }
+
+    @Test
+    void createLetsAdminChooseStatus() {
+        // Arrange: ADMIN đăng tin và được phép giữ DRAFT để bổ sung sau
+        User admin = User.builder().id(99L).email(ADMIN_EMAIL).role(Role.ROLE_ADMIN).build();
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(ADMIN_EMAIL, null, List.of()));
+        when(userRepository.findByEmail(ADMIN_EMAIL)).thenReturn(Optional.of(admin));
+        givenActivePosition();
         givenSaveAssignsId();
         givenSkillSetSaved();
 
         // Act
         AdminJdResponse response = service.create(request(JobStatus.DRAFT));
 
-        // Assert: không bị ép về OPEN
+        // Assert: giữ đúng trạng thái ADMIN gửi và ghi mốc kiểm duyệt mang tên ADMIN
         assertThat(response.getStatus()).isEqualTo(JobStatus.DRAFT);
         assertThat(lastSavedJob().getStatus()).isEqualTo(JobStatus.DRAFT);
+        ArgumentCaptor<JobModerationRecord> recordCaptor = ArgumentCaptor.forClass(JobModerationRecord.class);
+        verify(moderationRecordRepository).save(recordCaptor.capture());
+        assertThat(recordCaptor.getValue().getActorRole()).isEqualTo(ModerationActorRole.ADMIN);
+        assertThat(recordCaptor.getValue().getNote()).isEqualTo("ADMIN tự đăng JD qua API");
     }
 
     @Test
     void createRejectsUnknownLevel() {
         // Arrange: level gõ tay không nằm trong danh sách hợp lệ
+        when(userRepository.findByEmail(STAFF_EMAIL)).thenReturn(Optional.of(staff));
         givenActivePosition();
         AdminJdRequest request = request(null);
         request.setLevel("wizard");
@@ -135,13 +156,13 @@ class AdminJdServiceImplTest {
         assertThatThrownBy(() -> service.create(request))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("Level");
-        verifyNoInteractions(jobDescriptionRepository, userRepository, jdSkillSetService,
-                moderationRecordRepository);
+        verifyNoInteractions(jobDescriptionRepository, jdSkillSetService, moderationRecordRepository);
     }
 
     @Test
     void createRejectsPositionOutsideCatalog() {
         // Arrange: vị trí không tồn tại hoặc đã ngừng hoạt động
+        when(userRepository.findByEmail(STAFF_EMAIL)).thenReturn(Optional.of(staff));
         when(positionCatalogRepository.findByIdAndActiveTrue(POSITION_ID)).thenReturn(Optional.empty());
 
         // Act + Assert
@@ -217,7 +238,7 @@ class AdminJdServiceImplTest {
         assertThat(record.getJob()).isSameAs(saved);
         assertThat(record.getActor()).isSameAs(staff);
         assertThat(record.getActorRole()).isEqualTo(ModerationActorRole.STAFF);
-        assertThat(record.getAction()).isEqualTo(ModerationAction.APPROVED);
+        assertThat(record.getAction()).isEqualTo(ModerationAction.PUBLISHED);
         assertThat(record.getNote()).isEqualTo("STAFF tự đăng JD qua API");
 
         // Assert: response kèm báo cáo để STAFF biết hệ thống đã kiểm gì
@@ -228,6 +249,41 @@ class AdminJdServiceImplTest {
                 .containsExactly("IT_RELEVANT_TITLE", "DESCRIPTION_LONG_ENOUGH",
                         "REQUIREMENTS_PRESENT", "NO_CONTACT_LEAKS");
         assertThat(report.isPassed()).isFalse();
+    }
+
+    @Test
+    void createStripsHtmlFromOptionalFields() {
+        // Arrange: địa điểm/lương/hình thức cũng là text tự do và từng không được lọc
+        givenActivePosition();
+        when(userRepository.findByEmail(STAFF_EMAIL)).thenReturn(Optional.of(staff));
+        givenSaveAssignsId();
+        givenSkillSetSaved();
+        AdminJdRequest request = request(null);
+        request.setLocation("<b>Hà Nội</b>");
+        request.setSalaryRange("<script>alert(1)</script>20-30 triệu");
+        request.setEmploymentType("   ");
+
+        // Act
+        service.create(request);
+
+        // Assert: strip thẻ; chuỗi rỗng sau strip lưu null thay vì ném 400
+        JobDescription saved = lastSavedJob();
+        assertThat(saved.getLocation()).isEqualTo("Hà Nội");
+        assertThat(saved.getSalaryRange()).isEqualTo("20-30 triệu");
+        assertThat(saved.getEmploymentType()).isNull();
+    }
+
+    @Test
+    void updateRejectsStatusChangeByStaff() {
+        // Arrange: STAFF sửa JD của mình nhưng cố đổi trạng thái sang CLOSED
+        givenExistingJob(ownedJob(staff));
+        when(userRepository.findByEmail(STAFF_EMAIL)).thenReturn(Optional.of(staff));
+
+        // Act + Assert: trạng thái hiển thị là quyền của ADMIN
+        assertThatThrownBy(() -> service.update(JOB_ID, request(JobStatus.CLOSED)))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessage("Chỉ ADMIN được đặt trạng thái JD");
+        verify(jdSkillSetService, never()).save(any(), any(), any());
     }
 
     @Test
@@ -253,15 +309,15 @@ class AdminJdServiceImplTest {
 
     @Test
     void updateRejectsJdOwnedByAnotherStaff() {
-        // Arrange: JD của STAFF khác, người gọi cũng là STAFF
-        givenExistingJob(ownedJob(User.builder().id(OTHER_STAFF_ID).email(OTHER_STAFF_EMAIL)
-                .role(Role.ROLE_STAFF).build()));
+        // Arrange: JD của STAFF khác — truy vấn theo cặp (id, employer) không thấy nên 404
+        when(jobDescriptionRepository.findByIdAndDeletedAtIsNullAndEmployer_Id(JOB_ID, 7L))
+                .thenReturn(Optional.empty());
         when(userRepository.findByEmail(STAFF_EMAIL)).thenReturn(Optional.of(staff));
 
-        // Act + Assert: 403 để không ghi đè tin của người khác
+        // Act + Assert: 404 thay vì 403 để không xác nhận id đó có thật
         assertThatThrownBy(() -> service.update(JOB_ID, request(null)))
-                .isInstanceOf(ForbiddenException.class)
-                .hasMessage("Bạn chỉ sửa được JD do mình đăng");
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessage("Không tìm thấy JD: " + JOB_ID);
         verify(jdSkillSetService, never()).save(any(), any(), any());
         verify(jobDescriptionRepository, never()).save(any(JobDescription.class));
     }
@@ -287,18 +343,20 @@ class AdminJdServiceImplTest {
         ArgumentCaptor<JobModerationRecord> recordCaptor = ArgumentCaptor.forClass(JobModerationRecord.class);
         verify(moderationRecordRepository).save(recordCaptor.capture());
         assertThat(recordCaptor.getValue().getActorRole()).isEqualTo(ModerationActorRole.ADMIN);
-        assertThat(recordCaptor.getValue().getNote()).isEqualTo("STAFF cập nhật JD qua API");
+        assertThat(recordCaptor.getValue().getNote()).isEqualTo("ADMIN cập nhật JD qua API");
     }
 
     @Test
     void updateRejectsDeletedOrMissingJob() {
-        // Arrange: JD không có hoặc đã xoá mềm
-        when(jobDescriptionRepository.findByIdAndDeletedAtIsNull(JOB_ID)).thenReturn(Optional.empty());
+        // Arrange: JD không có hoặc đã xoá mềm (STAFF tra theo cặp id + employer)
+        when(userRepository.findByEmail(STAFF_EMAIL)).thenReturn(Optional.of(staff));
+        when(jobDescriptionRepository.findByIdAndDeletedAtIsNullAndEmployer_Id(JOB_ID, 7L))
+                .thenReturn(Optional.empty());
 
         // Act + Assert: 404 giữ ưu tiên trước mọi kiểm tra quyền
         assertThatThrownBy(() -> service.update(JOB_ID, request(null)))
                 .isInstanceOf(ResourceNotFoundException.class);
-        verifyNoInteractions(jdSkillSetService, userRepository, moderationRecordRepository);
+        verifyNoInteractions(jdSkillSetService, moderationRecordRepository);
     }
 
     /** JD đang tồn tại trong DB, chủ sở hữu là người đăng nhập. */
@@ -330,7 +388,10 @@ class AdminJdServiceImplTest {
     }
 
     private void givenExistingJob(JobDescription job) {
+        // ADMIN tra theo id, STAFF tra theo cặp (id, employer): mock cả hai để test ngắn gọn
         when(jobDescriptionRepository.findByIdAndDeletedAtIsNull(JOB_ID)).thenReturn(Optional.of(job));
+        when(jobDescriptionRepository.findByIdAndDeletedAtIsNullAndEmployer_Id(JOB_ID, 7L))
+                .thenReturn(Optional.of(job));
     }
 
     private void givenSaveAssignsId() {

@@ -42,10 +42,14 @@ import java.util.stream.Collectors;
  * phải là nhãn {@link LevelRank} đọc được. JD tạo ra đăng ngay — giống luồng cào JD hiện có — và
  * employer là STAFF đang đăng nhập, nên không phát sinh vòng duyệt mới.</p>
  *
- * <p>Ba lớp bảo vệ khi ghi: nội dung do STAFF gửi được làm sạch thẻ HTML trước khi lưu (chống stored
- * XSS), JD vẫn được chấm bằng rule của {@link JdPolicyScreener} và ghi một mốc APPROVED vào lịch sử
- * kiểm duyệt (để soi lại về sau, không đổi trạng thái), và STAFF chỉ sửa được JD do chính mình
- * đăng.</p>
+ * <p>Bốn lớp bảo vệ khi ghi: mọi trường văn bản do STAFF gửi được làm sạch thẻ HTML trước khi lưu
+ * (chống stored XSS), JD vẫn được chấm bằng rule của {@link JdPolicyScreener} và ghi một mốc
+ * {@link ModerationAction#PUBLISHED} vào lịch sử kiểm duyệt (để soi lại về sau, không đổi trạng
+ * thái), STAFF chỉ sửa được JD do chính mình đăng, và STAFF không tự đặt được trạng thái JD — chỉ
+ * ADMIN (D-11).</p>
+ *
+ * <p>JD của người khác trả 404 chứ không phải 403: 403 xác nhận id đó có thật, biến endpoint thành
+ * công cụ dò danh sách JD của toàn hệ thống.</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -55,9 +59,9 @@ public class AdminJdServiceImpl implements AdminJdService {
     /** Ngưỡng điểm sàng lọc coi là đạt; mỗi check không đạt bị trừ 25 điểm. */
     private static final int PASS_SAFETY_SCORE = 60;
 
-    private static final String CREATE_NOTE = "STAFF tự đăng JD qua API";
+    private static final String CREATE_ACTION = "tự đăng JD qua API";
 
-    private static final String UPDATE_NOTE = "STAFF cập nhật JD qua API";
+    private static final String UPDATE_ACTION = "cập nhật JD qua API";
 
     private final JobDescriptionRepository jobDescriptionRepository;
     private final PositionCatalogRepository positionCatalogRepository;
@@ -68,9 +72,10 @@ public class AdminJdServiceImpl implements AdminJdService {
     @Override
     @Transactional
     public AdminJdResponse create(AdminJdRequest request) {
+        User actor = SecurityUtils.getCurrentUser(userRepository);
+        requireAllowedStatus(actor, request);
         PositionCatalog position = requirePosition(request.getPositionId());
         String level = requireLevel(request.getLevel());
-        User actor = SecurityUtils.getCurrentUser(userRepository);
 
         JobDescription job = JobDescription.builder()
                 .employer(actor)
@@ -79,9 +84,9 @@ public class AdminJdServiceImpl implements AdminJdService {
                 .position(position.getTitle())
                 .positionCatalogId(position.getId())
                 .experienceLevel(level)
-                .location(request.getLocation())
-                .salaryRange(request.getSalaryRange())
-                .employmentType(request.getEmploymentType())
+                .location(optionalText(request.getLocation()))
+                .salaryRange(optionalText(request.getSalaryRange()))
+                .employmentType(optionalText(request.getEmploymentType()))
                 .description(JobTextSanitizer.stripTags(request.getDescription()))
                 .requirements(JobTextSanitizer.stripTags(request.getRequirements()))
                 .status(request.getStatus() == null ? JobStatus.OPEN : request.getStatus())
@@ -94,7 +99,7 @@ public class AdminJdServiceImpl implements AdminJdService {
 
         saved.setRequiredSkills(joinNeedHaveNames(skills));
         // Chấm điểm sau khi requiredSkills đã đồng bộ, nếu không check "có yêu cầu và kỹ năng" sẽ sai.
-        JdScreeningReport report = screenAndRecord(saved, actor, CREATE_NOTE);
+        JdScreeningReport report = screenAndRecord(saved, actor, noteFor(actor, CREATE_ACTION));
         saved = jobDescriptionRepository.save(saved);
 
         log.info("staff jd created: job={} staff={} status={} position={} safetyScore={}",
@@ -105,11 +110,10 @@ public class AdminJdServiceImpl implements AdminJdService {
     @Override
     @Transactional
     public AdminJdResponse update(Long jobId, AdminJdRequest request) {
-        // 404 giữ ưu tiên trước mọi kiểm tra quyền: không được lộ JD có tồn tại hay không.
-        JobDescription job = jobDescriptionRepository.findByIdAndDeletedAtIsNull(jobId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy JD: " + jobId));
         User actor = SecurityUtils.getCurrentUser(userRepository);
+        JobDescription job = findEditableJob(jobId, actor);
         requireOwner(job, actor);
+        requireAllowedStatus(actor, request);
         PositionCatalog position = requirePosition(request.getPositionId());
         String level = requireLevel(request.getLevel());
 
@@ -118,9 +122,9 @@ public class AdminJdServiceImpl implements AdminJdService {
         job.setPosition(position.getTitle());
         job.setPositionCatalogId(position.getId());
         job.setExperienceLevel(level);
-        job.setLocation(request.getLocation());
-        job.setSalaryRange(request.getSalaryRange());
-        job.setEmploymentType(request.getEmploymentType());
+        job.setLocation(optionalText(request.getLocation()));
+        job.setSalaryRange(optionalText(request.getSalaryRange()));
+        job.setEmploymentType(optionalText(request.getEmploymentType()));
         job.setDescription(JobTextSanitizer.stripTags(request.getDescription()));
         job.setRequirements(JobTextSanitizer.stripTags(request.getRequirements()));
         if (request.getStatus() != null) {
@@ -131,7 +135,7 @@ public class AdminJdServiceImpl implements AdminJdService {
                 saved.getId(), request.getNeedHave(), request.getGoodToHave());
 
         saved.setRequiredSkills(joinNeedHaveNames(skills));
-        JdScreeningReport report = screenAndRecord(saved, actor, UPDATE_NOTE);
+        JdScreeningReport report = screenAndRecord(saved, actor, noteFor(actor, UPDATE_ACTION));
         saved = jobDescriptionRepository.save(saved);
 
         log.info("staff jd updated: job={} staff={} status={} position={} safetyScore={}",
@@ -140,8 +144,25 @@ public class AdminJdServiceImpl implements AdminJdService {
     }
 
     /**
-     * STAFF chỉ sửa JD do chính mình đăng, ADMIN sửa mọi JD — nếu không, bất kỳ tài khoản STAFF nào
-     * cũng ghi đè được tin của người khác chỉ bằng cách đoán id.
+     * Tìm JD để sửa, đã giới hạn theo chủ sở hữu khi người gọi không phải ADMIN.
+     *
+     * <p>Người gọi thường (STAFF) tra bằng cặp (id, employer) nên JD của người khác trả về rỗng và
+     * đi ra bằng 404 — cùng thông điệp với JD không tồn tại, không lộ id nào có thật. ADMIN tra theo
+     * id như cũ vì được phép sửa mọi JD.</p>
+     */
+    private JobDescription findEditableJob(Long jobId, User actor) {
+        if (actor.getRole() == Role.ROLE_ADMIN) {
+            return jobDescriptionRepository.findByIdAndDeletedAtIsNull(jobId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy JD: " + jobId));
+        }
+        return jobDescriptionRepository.findByIdAndDeletedAtIsNullAndEmployer_Id(jobId, actor.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy JD: " + jobId));
+    }
+
+    /**
+     * Lớp phòng thủ thứ hai sau {@link #findEditableJob(Long, User)}: STAFF chỉ sửa JD do chính mình
+     * đăng, ADMIN sửa mọi JD — nếu không, bất kỳ tài khoản STAFF nào cũng ghi đè được tin của người
+     * khác chỉ bằng cách đoán id.
      */
     private void requireOwner(JobDescription job, User actor) {
         if (actor.getRole() == Role.ROLE_ADMIN) {
@@ -154,9 +175,30 @@ public class AdminJdServiceImpl implements AdminJdService {
     }
 
     /**
-     * Chạy rule screener, ghi điểm vào {@code ai_safety_score} và lưu một mốc APPROVED vào lịch sử
+     * STAFF/ADMIN chỉ được để JD ở OPEN khi tự đăng; DRAFT/CLOSED/PENDING_APPROVAL là quyền của
+     * ADMIN (D-11). Không chặn thì STAFF tự đưa tin ra khỏi/ vào trạng thái hiển thị mà không qua
+     * bất kỳ bước duyệt nào.
+     */
+    private void requireAllowedStatus(User actor, AdminJdRequest request) {
+        JobStatus status = request.getStatus();
+        if (actor.getRole() == Role.ROLE_ADMIN || status == null || status == JobStatus.OPEN) {
+            return;
+        }
+        throw new ForbiddenException("Chỉ ADMIN được đặt trạng thái JD");
+    }
+
+    /**
+     * Ghi chú kiểm duyệt gắn đúng vai trò người thao tác: ADMIN không bị ghi thành STAFF khi sửa tin
+     * của người khác.
+     */
+    private static String noteFor(User actor, String action) {
+        return (actor.getRole() == Role.ROLE_ADMIN ? "ADMIN " : "STAFF ") + action;
+    }
+
+    /**
+     * Chạy rule screener, ghi điểm vào {@code ai_safety_score} và lưu một mốc PUBLISHED vào lịch sử
      * kiểm duyệt. Trạng thái JD không đổi (vẫn OPEN theo quyết định D-11): đây là bản ghi để soi lại,
-     * không phải một vòng duyệt mới.
+     * không phải một vòng duyệt mới, nên không dùng APPROVED (sẽ làm sai thống kê duyệt).
      */
     private JdScreeningReport screenAndRecord(JobDescription job, User actor, String note) {
         JdPolicyScreener.Screening screening = JdPolicyScreener.screen(job);
@@ -167,7 +209,7 @@ public class AdminJdServiceImpl implements AdminJdService {
                 .actorRole(actor.getRole() == Role.ROLE_ADMIN
                         ? ModerationActorRole.ADMIN
                         : ModerationActorRole.STAFF)
-                .action(ModerationAction.APPROVED)
+                .action(ModerationAction.PUBLISHED)
                 .note(note)
                 .build());
         return toReport(screening);
@@ -223,6 +265,15 @@ public class AdminJdServiceImpl implements AdminJdService {
             throw new BadRequestException(label + " không hợp lệ sau khi loại bỏ HTML");
         }
         return value;
+    }
+
+    /**
+     * Ba trường tuỳ chọn (địa điểm, lương, hình thức làm việc) cũng bị strip thẻ, nhưng rỗng sau khi
+     * strip thì lưu {@code null} thay vì ném 400 như tiêu đề.
+     */
+    private String optionalText(String value) {
+        String cleaned = JobTextSanitizer.stripTags(value);
+        return cleaned == null || cleaned.isBlank() ? null : cleaned;
     }
 
     private AdminJdResponse toResponse(JobDescription job, PositionCatalog position, String level,
