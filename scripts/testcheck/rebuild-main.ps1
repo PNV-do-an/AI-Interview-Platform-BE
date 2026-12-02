@@ -39,9 +39,13 @@ if ([string]::IsNullOrWhiteSpace($SourceList)) {
     'src/main/java/com/aiinterview/platform/model/dto/response/AdminJdResponse.java',
     'src/main/java/com/aiinterview/platform/model/dto/response/JdRecommendationResponse.java',
     'src/main/java/com/aiinterview/platform/model/dto/response/JdScreeningReport.java',
+    'src/main/java/com/aiinterview/platform/model/enums/ModerationAction.java',
+    'src/main/java/com/aiinterview/platform/model/repository/JobDescriptionRepository.java',
+    'src/main/java/com/aiinterview/platform/model/repository/PositionCatalogRepository.java',
     'src/main/java/com/aiinterview/platform/service/admin/impl/AdminJdServiceImpl.java',
     'src/main/java/com/aiinterview/platform/service/job/impl/JdMatchServiceImpl.java',
     'src/main/java/com/aiinterview/platform/service/job/impl/JdSkillSetServiceImpl.java',
+    'src/main/java/com/aiinterview/platform/service/job/impl/JobServiceImpl.java',
     'src/main/java/com/aiinterview/platform/service/job/impl/PositionOptionServiceImpl.java'
   ) -join ','
 }
