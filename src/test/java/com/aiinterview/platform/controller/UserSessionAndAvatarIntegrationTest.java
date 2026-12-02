@@ -88,8 +88,9 @@ class UserSessionAndAvatarIntegrationTest {
     @BeforeEach
     void setUp() {
         auditLogRepository.deleteAll();
-        userRepository.deleteAll();
+        // Xoá bảng con trước: login tạo user_session, FK fk_session_user chặn delete users.
         jdbcTemplate.update("delete from user_session");
+        userRepository.deleteAll();
         jdbcTemplate.update("delete from login_attempts");
 
         member = userRepository.save(User.builder()

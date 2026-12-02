@@ -110,6 +110,8 @@ class LogoutWithdrawDeleteIntegrationTest {
         sessionRepository.deleteAll();
         moderationRepository.deleteAll();
         jobRepository.deleteAll();
+        // user_session là bảng con của users (V13 thêm FK) nên phải dọn trước khi xoá user.
+        jdbcTemplate.update("delete from user_session");
         userRepository.deleteAll();
         jdbcTemplate.update("delete from login_attempts");
 
@@ -206,9 +208,9 @@ class LogoutWithdrawDeleteIntegrationTest {
         JobDescription pending = draftJob("Backend Go Developer", otherEmployer);
         mockMvc.perform(as(otherEmployer, "INTERVIEWER", patch("/api/v1/jobs/" + pending.getId() + "/submit")))
                 .andExpect(status().isOk());
-        // Chủ tin B không được rút tin của A.
+        // Chủ tin B không được rút tin của A: không phải chủ sở hữu ⇒ 403, không phải lỗi payload.
         mockMvc.perform(asEmployer(patch("/api/v1/jobs/" + pending.getId() + "/withdraw")))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isForbidden());
         assertEquals(JobStatus.PENDING_APPROVAL, jobRepository.findById(pending.getId()).orElseThrow().getStatus());
     }
 

@@ -93,6 +93,8 @@ class TwoFactorIntegrationTest {
     void setUp() {
         // Arrange dùng chung: dọn sạch dữ liệu các test trước để đếm rate-limit không bị lẫn
         recoveryCodeRepository.deleteAll();
+        // Login trong test tạo user_session; FK fk_session_user chặn delete users nếu chưa dọn.
+        jdbcTemplate.update("delete from user_session");
         userRepository.deleteAll();
         jdbcTemplate.update("delete from login_attempts");
         jdbcTemplate.update("delete from admin_audit_log");
