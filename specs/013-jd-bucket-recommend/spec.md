@@ -74,7 +74,8 @@ kỹ năng bắt buộc còn thiếu và kỹ năng "có thể có" đã trùng.
   cấp response (intern…principal) để FE dựng dropdown; `q` rỗng trả mặc định theo alphabet.
 - **FR-011** `POST /api/v1/admin/jds` + `PUT /api/v1/admin/jds/{id}` (STAFF/ADMIN): tạo/sửa JD kèm
   `positionId`, `level`, `needHave[]`, `goodToHave[]`; ghi `position_catalog_id` và ghi/ghi đè
-  `jd_skill_set` trong cùng transaction. `status` mặc định `OPEN`, cho phép gửi để STAFF tự chọn;
+  `jd_skill_set` trong cùng transaction. `status` mặc định `OPEN`; chỉ ADMIN được gửi
+  `status` khác `OPEN`, STAFF gửi lên nhận `403`;
   `employer` = STAFF đang đăng nhập.
 - **FR-012** Import TopCV/ITviec: mở cho STAFF (hiện chỉ ADMIN); JD import chưa có `jd_skill_set`
   ⇒ cảnh báo trong response để STAFF bổ sung, không tự đoán bucket.
