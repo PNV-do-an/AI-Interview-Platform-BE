@@ -1,10 +1,13 @@
 package com.aiinterview.platform.controller.admin;
 
+import com.aiinterview.platform.common.AiCreditHeaders;
 import com.aiinterview.platform.common.response.ApiResponse;
 import com.aiinterview.platform.model.dto.request.PositionRequest;
 import com.aiinterview.platform.model.dto.request.PositionSkillExtractionRequest;
 import com.aiinterview.platform.model.dto.response.AdminPositionResponse;
 import com.aiinterview.platform.service.admin.AdminPositionService;
+import com.aiinterview.platform.service.ai.credit.model.AiExecutionResult;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -59,10 +62,12 @@ public class AdminPositionController {
     /** POST /api/v1/admin/positions/extract-skills — AI doc JD va tra ve ky nang yeu cau (chua luu) */
     @PostMapping("/extract-skills")
     public ResponseEntity<ApiResponse<List<String>>> extractSkills(
-            @Valid @RequestBody PositionSkillExtractionRequest request) {
+            @Valid @RequestBody PositionSkillExtractionRequest request,
+            HttpServletResponse response) {
+        AiExecutionResult<List<String>> result = adminPositionService.extractSkills(request.getJdText());
+        AiCreditHeaders.apply(response, result);
         return ResponseEntity.ok(ApiResponse.success(
-                "Đã trích xuất kỹ năng từ JD",
-                adminPositionService.extractSkills(request.getJdText())));
+                "Đã trích xuất kỹ năng từ JD", result.getValue()));
     }
 
     /** PATCH /api/v1/admin/positions/{id}/status?active=false — bat/tat hien thi trong recommendation */
