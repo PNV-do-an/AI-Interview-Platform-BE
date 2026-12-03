@@ -27,7 +27,7 @@ Phạm vi: phase 1 (study program). Interview để phase 2.
 ### File mới
 
 ```
-src/main/resources/db/migration/V12__question_set_bank.sql   (nội dung §4.9 của spec)
+src/main/resources/db/migration/V14__question_set_bank.sql   (nội dung §4.9 của spec)
 src/main/java/com/aiinterview/platform/model/enums/QuestionArchetype.java
 src/main/java/com/aiinterview/platform/model/enums/QuestionSetScope.java
 src/main/java/com/aiinterview/platform/model/enums/QuestionReviewStatus.java

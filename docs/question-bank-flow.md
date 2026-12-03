@@ -46,7 +46,7 @@ Danh sách route + body mẫu: `docs/api-inventory.csv`. Điểm còn mở: `spe
 
 ## 3. Dữ liệu
 
-`V12__question_set_bank.sql` tạo/cập nhật các bảng dưới đây. Flyway đang **bật** (`baseline-version: 10`), Hibernate để `ddl-auto: validate`
+`V14__question_set_bank.sql` tạo/cập nhật các bảng dưới đây. Flyway đang **bật** (`baseline-version: 10`), Hibernate để `ddl-auto: validate`
 — lệch entity với DB là app fail ngay lúc boot.
 
 | Bảng | Cột mới/thêm quan trọng |
