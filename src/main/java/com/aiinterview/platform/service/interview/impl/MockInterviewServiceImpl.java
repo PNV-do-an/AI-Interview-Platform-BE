@@ -4,6 +4,7 @@ import com.aiinterview.platform.common.exception.BadRequestException;
 import com.aiinterview.platform.common.exception.ForbiddenException;
 import com.aiinterview.platform.common.exception.ResourceNotFoundException;
 import com.aiinterview.platform.model.dto.request.InterviewEvaluationRequest;
+import com.aiinterview.platform.model.dto.request.PrepareInterviewRequest;
 import com.aiinterview.platform.model.dto.request.StartInterviewRequest;
 import com.aiinterview.platform.model.dto.request.SubmitAnswerRequest;
 import com.aiinterview.platform.model.dto.response.InterviewAnswerResponse;
@@ -24,6 +25,7 @@ import com.aiinterview.platform.model.repository.InterviewAnswerRepository;
 import com.aiinterview.platform.model.repository.InterviewReportRepository;
 import com.aiinterview.platform.model.repository.InterviewSessionRepository;
 import com.aiinterview.platform.model.repository.JobDescriptionRepository;
+import com.aiinterview.platform.service.interview.InterviewSeedService;
 import com.aiinterview.platform.service.interview.MockInterviewService;
 import com.aiinterview.platform.service.ai.AvatarReportEvaluator;
 import com.aiinterview.platform.service.ai.InterviewAiEngine;
@@ -32,7 +34,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -57,10 +61,23 @@ public class MockInterviewServiceImpl implements MockInterviewService {
     private final JobDescriptionRepository jobRepository;
     private final InterviewAiEngine aiEngine;
     private final AvatarReportEvaluator avatarReportEvaluator;
+    private final InterviewSeedService interviewSeedService;
+    private final PlatformTransactionManager transactionManager;
 
+    /**
+     * Mở phiên phỏng vấn. Không bọc {@code @Transactional} ở đây: với phiên AVATAR có
+     * {@code style}, bước lấy câu nền có thể gọi AI 3–10s — giữ connection suốt khoảng đó sẽ cạn pool.
+     * Phần ghi DB chạy trong {@link TransactionTemplate}.
+     */
     @Override
-    @Transactional
     public InterviewSessionResponse start(User candidate, StartInterviewRequest request) {
+        List<QuizQuestion> seeds = seedQuestions(candidate, request);
+        return new TransactionTemplate(transactionManager)
+                .execute(status -> InterviewSessionResponse.from(persistNewSession(candidate, request, seeds), 0));
+    }
+
+    private InterviewSession persistNewSession(User candidate, StartInterviewRequest request,
+                                               List<QuizQuestion> seeds) {
         InterviewPlan plan = candidate.getInterviewPlan() == null ? InterviewPlan.FREE : candidate.getInterviewPlan();
 
         LocalDateTime startOfDay = LocalDateTime.now().withHour(0).withMinute(0).withSecond(0).withNano(0);
@@ -80,14 +97,14 @@ public class MockInterviewServiceImpl implements MockInterviewService {
         InterviewSession session = new InterviewSession();
         session.setCandidate(candidate);
         session.setMode(request.getMode());
-        session.setQuestionCount(allowedCount);
+        session.setQuestionCount(request.getQuestionCount());
 
         if (request.getMode() == InterviewMode.AVATAR) {
-            // Câu hỏi do AI service sinh giữa lúc hội thoại; questionCount là trần lượt của phiên.
             session.setJob(requireJob(request.getJobId(),
                     "Vui lòng chọn tin tuyển dụng cho phiên phỏng vấn avatar"));
             session.setTopic(session.getJob().getTitle());
-            session.setQuestions(new ArrayList<>());
+            // Có style = user lấy bộ câu nền từ bank; bỏ trống thì avatar tự sinh câu như trước.
+            session.setQuestions(new ArrayList<>(seeds));
         } else if (request.getMode() == InterviewMode.MOCK) {
             session.setJob(requireJob(request.getJobId(),
                     "Vui lòng chọn tin tuyển dụng để luyện phỏng vấn mô phỏng"));
@@ -102,7 +119,33 @@ public class MockInterviewServiceImpl implements MockInterviewService {
         }
 
         InterviewSession saved = sessionRepository.save(session);
-        return InterviewSessionResponse.from(saved, 0);
+        return saved;
+    }
+
+    /**
+     * Câu nền của phiên avatar, chỉ sinh khi user chọn {@code style}. Bank/AI lỗi thì trả rỗng
+     * (avatar tự sinh câu): phần phụ trợ không được chặn buổi phỏng vấn.
+     */
+    private List<QuizQuestion> seedQuestions(User candidate, StartInterviewRequest request) {
+        if (request.getMode() != InterviewMode.AVATAR || request.getStyle() == null) {
+            return List.of();
+        }
+        PrepareInterviewRequest prepare = new PrepareInterviewRequest();
+        prepare.setJobId(request.getJobId());
+        prepare.setQuestionCount(request.getQuestionCount());
+        prepare.setStyle(request.getStyle());
+        try {
+            List<QuizQuestion> seeds = interviewSeedService.prepare(candidate.getId(), prepare).getQuestions().stream()
+                    .map(seed -> QuizQuestion.of(seed.getQuestionText(), List.of(), 0))
+                    .toList();
+            log.info("Phiên avatar dùng {} câu nền từ bank (JD {}, style {})",
+                    seeds.size(), request.getJobId(), request.getStyle());
+            return seeds;
+        } catch (RuntimeException e) {
+            log.warn("Không lấy được câu nền cho JD {} ({}): {} — phiên dùng câu do AI tự sinh",
+                    request.getJobId(), request.getStyle(), e.getMessage());
+            return List.of();
+        }
     }
 
     @Override

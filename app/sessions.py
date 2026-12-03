@@ -64,10 +64,15 @@ class SessionStore:
         self.ttl_sec = ttl_min * 60.0
         self._sessions: dict[str, Session] = {}
 
-    def create(self, job_title: str, jd_text: str, avatar_session_id: str, max_turns: int) -> Session:
+    def create(self, job_title: str, jd_text: str, avatar_session_id: str, max_turns: int,
+               questions: Optional[list[str]] = None) -> Session:
         self.sweep()
         session = Session(id=str(uuid.uuid4()), job_title=job_title, jd_text=jd_text,
                           avatar_session_id=avatar_session_id, max_turns=max_turns)
+        # Câu nền BE chọn sẵn: nạp vào đúng chỉ số để lượt i trả đúng câu đó và không gọi
+        # LLM sinh lại. Không có thì hành vi cũ — câu sinh dần theo từng lượt.
+        for i, text in enumerate(questions or []):
+            session.questions[i] = text
         self._sessions[session.id] = session
         return session
 

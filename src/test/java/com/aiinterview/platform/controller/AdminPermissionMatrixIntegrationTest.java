@@ -156,7 +156,8 @@ class AdminPermissionMatrixIntegrationTest {
             }
         }
         assertEquals(List.of(), gaps, "ô không phải boolean: " + gaps);
-        assertEquals(180, cells);
+        // 10 module × 5 action × 4 role: thêm question-sets (spec 2026-11-24 §7.8) so với 9 module cũ.
+        assertEquals(200, cells);
 
         // admin-console là module khóa, chỉ ADMIN.
         JsonNode console = moduleNode(matrix, "admin-console");
@@ -167,6 +168,14 @@ class AdminPermissionMatrixIntegrationTest {
             assertFalse(action.path("granted").path("ROLE_INTERVIEWER").asBoolean());
             assertFalse(action.path("granted").path("ROLE_USER").asBoolean());
         });
+
+        // question-sets: chỉ ADMIN, USER không xem được (spec 2026-11-24 §7.8).
+        assertTrue(actionNode(matrix, "question-sets", "VIEW").path("granted")
+                .path("ROLE_ADMIN").asBoolean());
+        assertFalse(actionNode(matrix, "question-sets", "VIEW").path("granted")
+                .path("ROLE_USER").asBoolean());
+        assertFalse(actionNode(matrix, "question-sets", "DELETE").path("granted")
+                .path("ROLE_ADMIN").asBoolean());
 
         // Duyệt JD: STAFF + ADMIN, không phải NTD/ứng viên.
         JsonNode approve = actionNode(matrix, "jobs", "APPROVE").path("granted");

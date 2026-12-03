@@ -13,13 +13,19 @@ spring:
     # thay vì âm thầm chạy SQL trong lúc serialize response.
     open-in-view: false
     hibernate:
-      ddl-auto: update
+      # Schema do flyway quản lý; Hibernate chỉ kiểm tra entity khớp DB và fail ngay khi lệch.
+      # Không dùng update: hai nơi cùng ghi schema sẽ đè lên nhau và làm mất lịch sử migration.
+      ddl-auto: validate
     show-sql: false
     properties:
       hibernate:
         dialect: org.hibernate.dialect.MySQLDialect
   flyway:
-    enabled: false
+    enabled: true
+    # DB dev hiện có schema do ddl-auto dựng sẵn đủ cho V1..V10, nên baseline ở 10 để flyway không
+    # chạy lại chúng trên schema đã tồn tại, rồi áp V11 + V12. DB trắng thì baseline không kích hoạt.
+    baseline-on-migrate: true
+    baseline-version: 10
   # SMTP: đường gửi mail chính (Gmail App Password). Bật bằng cách đặt MAIL_USERNAME +
   # MAIL_PASSWORD; bỏ trống thì EmailServiceImpl rơi về Gmail API. Host để rỗng chứ không
   # mặc định smtp.gmail.com: để rỗng thì JavaMailSender không được tạo và không ai gửi nhầm
@@ -72,6 +78,10 @@ app:
   # URL public của backend. Render tự cấp RENDER_EXTERNAL_URL; nhờ đó return/cancel URL
   # của payOS không còn rơi về localhost khi deploy mà quên đặt PAYOS_RETURN_URL.
   public-base-url: "${APP_PUBLIC_BASE_URL:${RENDER_EXTERNAL_URL:http://localhost:8081}}"
+  # Scan CV: ngưỡng lệch (điểm phần trăm) giữa vị trí user chọn và gợi ý tốt nhất để gắn
+  # cảnh báo POSITION_MISMATCH. Cảnh báo không chặn upload, chỉ để FE gợi ý đổi vị trí.
+  cv:
+    position-mismatch-min-gap: ${CV_POSITION_MISMATCH_MIN_GAP:20}
   # Cào JD IT TopCV bằng một nút bấm: URL danh sách mặc định + giới hạn mỗi lần.
   # Có thể override bằng env khi deploy. Proxy/cookie dùng khi TopCV chặn IP server.
   topcv:
@@ -91,20 +101,6 @@ app:
     cron: ${INTERVIEW_REMINDER_CRON:0 */15 * * * *}
     window-minutes: ${INTERVIEW_REMINDER_WINDOW_MINUTES:15}
     lead-minutes: ${INTERVIEW_REMINDER_LEAD_MINUTES:60}
-  payos:
-    client-id: ${PAYOS_CLIENT_ID:}
-    api-key: ${PAYOS_API_KEY:}
-    checksum-key: ${PAYOS_CHECKSUM_KEY:}
-    base-url: ${PAYOS_BASE_URL:https://api-merchant.payos.vn}
-    # Phải trỏ về BACKEND (không phải FE, không phải localhost khi đã deploy).
-    return-url: "${PAYOS_RETURN_URL:${app.public-base-url}/api/v1/payment/payos/return}"
-    cancel-url: "${PAYOS_CANCEL_URL:${app.public-base-url}/api/v1/payment/payos/cancel}"
-    # Đối soát định kỳ các giao dịch PENDING để không mất tiền khi webhook bị lỡ.
-    reconcile-enabled: ${PAYOS_RECONCILE_ENABLED:true}
-    reconcile-delay-ms: ${PAYOS_RECONCILE_DELAY_MS:120000}
-    reconcile-initial-delay-ms: ${PAYOS_RECONCILE_INITIAL_DELAY_MS:60000}
-    reconcile-lookback-hours: ${PAYOS_RECONCILE_LOOKBACK_HOURS:24}
-    reconcile-batch-size: ${PAYOS_RECONCILE_BATCH_SIZE:50}
 
 cors:
   allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
@@ -139,14 +135,35 @@ interview:
     beginner: 20
     intermediate: 50
     advanced: 30
+  # Ngôn ngữ câu hỏi phỏng vấn khi request không chỉ định; dùng chung cell với bank.
+  question-language: en
 
 # Study Program
 study:
   max-topics-per-program: 10
   questions-per-topic: 10
+  # Số dòng GET /study/skill-options trả về (spec §7.10: tối đa 8, 3 dòng đầu recommended).
+  skill-options-limit: 8
   auto-generate-on-cv-upload: true
   question-language: en
-  # Question pool: chi goi AI cho phan con thieu, moi lan sinh them mot batch
-  question-pool:
-    refill-batch: 20
-    ceiling: 200
+  # Question set bank (spec 2026-11-24 §8). Phase 3 đọc sets-per-subtopic; các khoá còn lại
+  # do rotation (phase 4) và chấm điểm (phase 6) đọc nên khai sẵn ở đây theo đúng spec.
+  question-set:
+    target-size: 10
+    max-target-size: 20
+    existing-text-limit: 30
+    auto-create: true
+    redo-after-days: 4
+    redo-after-days-low-score: 1
+    redo-after-days-high-score: 14
+    score-low-threshold: 6
+    score-high-threshold: 8
+    max-sets-per-cell: 8
+    sets-per-subtopic: 1
+    archetype-quota:
+      DEFINITION: 2
+      COMPARISON: 2
+      APPLICATION: 2
+      DEBUGGING: 1
+      TRADE_OFF: 1
+      SCENARIO: 2

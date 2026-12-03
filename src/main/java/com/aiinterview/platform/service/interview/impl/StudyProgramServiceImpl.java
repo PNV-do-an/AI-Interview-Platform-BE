@@ -2,32 +2,40 @@ package com.aiinterview.platform.service.interview.impl;
 
 import com.aiinterview.platform.common.exception.BadRequestException;
 import com.aiinterview.platform.common.exception.ResourceNotFoundException;
+import com.aiinterview.platform.common.util.SkillKeys;
 import com.aiinterview.platform.model.dto.request.GenerateProgramRequest;
 import com.aiinterview.platform.model.dto.request.SubmitStudyAnswerRequest;
 import com.aiinterview.platform.model.dto.response.AnswerEvaluationResponse;
 import com.aiinterview.platform.model.dto.response.CvParseResponse;
+import com.aiinterview.platform.model.dto.response.ProgramSummaryResponse;
 import com.aiinterview.platform.model.dto.response.QuestionResponse;
+import com.aiinterview.platform.model.dto.response.StudyHistoryItemResponse;
 import com.aiinterview.platform.model.dto.response.StudyProgramResponse;
+import com.aiinterview.platform.model.dto.response.StudyQuestionAnswerResponse;
+import com.aiinterview.platform.model.dto.response.StudyTopicAnswersResponse;
 import com.aiinterview.platform.model.dto.response.TopicResponse;
 import com.aiinterview.platform.model.entity.Question;
+import com.aiinterview.platform.model.entity.QuestionSet;
 import com.aiinterview.platform.model.entity.StudyAnswer;
 import com.aiinterview.platform.model.entity.StudyProgram;
 import com.aiinterview.platform.model.entity.StudyTopic;
 import com.aiinterview.platform.model.entity.User;
 import com.aiinterview.platform.model.entity.UserCv;
 import com.aiinterview.platform.model.enums.DifficultyLevel;
-import com.aiinterview.platform.model.enums.ProficiencyLevel;
 import com.aiinterview.platform.model.enums.ProgramStatus;
 import com.aiinterview.platform.model.enums.ProgramType;
 import com.aiinterview.platform.model.enums.QuestionType;
 import com.aiinterview.platform.model.repository.QuestionRepository;
+import com.aiinterview.platform.model.repository.QuestionSetRepository;
 import com.aiinterview.platform.model.repository.StudyAnswerRepository;
 import com.aiinterview.platform.model.repository.StudyProgramRepository;
 import com.aiinterview.platform.model.repository.StudyTopicRepository;
 import com.aiinterview.platform.model.repository.UserCvRepository;
 import com.aiinterview.platform.service.interview.AIQuestionService;
+import com.aiinterview.platform.service.interview.AcquireResult;
 import com.aiinterview.platform.service.document.CvService;
-import com.aiinterview.platform.service.interview.QuestionPoolService;
+import com.aiinterview.platform.service.interview.ProgramSummaryService;
+import com.aiinterview.platform.service.interview.QuestionBankService;
 import com.aiinterview.platform.service.interview.StudyProgramService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,30 +46,35 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class StudyProgramServiceImpl implements StudyProgramService {
 
+    /** Trần số topic của một program (spec §7.10: 1–5 skill). */
+    private static final int MAX_SKILLS_PER_PROGRAM = 5;
+
     private final UserCvRepository userCvRepository;
     private final StudyProgramRepository programRepository;
     private final StudyTopicRepository topicRepository;
     private final QuestionRepository questionRepository;
+    private final QuestionSetRepository questionSetRepository;
     private final StudyAnswerRepository studyAnswerRepository;
     private final CvService cvService;
     private final AIQuestionService aiQuestionService;
-    private final QuestionPoolService questionPoolService;
+    private final QuestionBankService questionBankService;
+    private final ProgramSummaryService programSummaryService;
     private final ObjectMapper objectMapper;
-
-    @Value("${study.max-topics-per-program:10}")
-    private int maxTopicsPerProgram;
+    private final TransactionTemplate transactionTemplate;
 
     @Value("${study.questions-per-topic:10}")
     private int questionsPerTopic;
@@ -69,8 +82,14 @@ public class StudyProgramServiceImpl implements StudyProgramService {
     @Value("${study.question-language:en}")
     private String questionLanguage;
 
+    /**
+     * Sinh program theo đúng skill user chọn (§7.10).
+     *
+     * <p>KHÔNG bọc cả phương thức trong transaction: gọi AI sinh bộ có thể mất vài chục giây,
+     * giữ TX lúc đó sẽ khoá row và giữ connection vô ích. Chỉ 2 mốc ghi dữ liệu đi qua
+     * {@link TransactionTemplate}: (1) program shell, (2) topic + bản copy câu.</p>
+     */
     @Override
-    @Transactional
     public StudyProgramResponse generateProgram(User user, GenerateProgramRequest request) {
         UserCv cv = userCvRepository.findByUserId(user.getId())
                 .orElseThrow(() -> new BadRequestException(
@@ -78,18 +97,12 @@ public class StudyProgramServiceImpl implements StudyProgramService {
 
         CvParseResponse cvData = cvService.getCv(user.getId());
         String position = resolvePosition(request, cvData);
-
-        List<TopicPlan> topics = buildTopics(cvData, maxTopicsPerProgram);
-        if (topics.isEmpty()) {
-            throw new BadRequestException(
-                    "CV chưa có kỹ năng hoặc khoảng trống kiến thức nào để tạo chương trình");
-        }
-
+        List<SkillPlan> plans = resolveSkillPlans(request.getSkills());
         int perTopic = resolveQuestionsPerTopic(request);
 
         ProgramType programType = request.getProgramType() == null ? ProgramType.STUDY : request.getProgramType();
 
-        StudyProgram program = StudyProgram.builder()
+        StudyProgram program = transactionTemplate.execute(status -> programRepository.save(StudyProgram.builder()
                 .user(user)
                 .cv(cv)
                 .title("Ôn tập - " + position)
@@ -100,39 +113,73 @@ public class StudyProgramServiceImpl implements StudyProgramService {
                 .status(ProgramStatus.ACTIVE)
                 .totalTopics(0)
                 .completedTopics(0)
-                .build();
-        program = programRepository.save(program);
-
-        int order = 1;
-        for (TopicPlan topicPlan : topics) {
-            StudyTopic topic = StudyTopic.builder()
-                    .program(program)
-                    .title(topicPlan.title)
-                    .description(topicPlan.description)
-                    .topicOrder(order++)
-                    .difficulty(topicPlan.difficulty)
-                    .skillTag(topicPlan.skillTag)
-                    .totalQuestions(0)
-                    .completedQuestions(0)
-                    .build();
-            topic = topicRepository.save(topic);
-
-            List<Question> questions = questionPoolService.acquire(
-                    position, topicPlan.skillTag(), topicPlan.difficulty(),
-                    QuestionType.SHORT_ANSWER, questionLanguage, perTopic, user.getId());
-
-            int count = 0;
-            for (Question q : questions) {
-                q.setTopic(topic);
-                questionRepository.save(q);
-                count++;
-            }
-            topic.setTotalQuestions(count);
-            topicRepository.save(topic);
+                .build()));
+        if (program == null) {
+            throw new IllegalStateException("Không ghi được chương trình ôn tập");
         }
 
-        program.setTotalTopics(topics.size());
+        int order = 1;
+        for (SkillPlan plan : plans) {
+            createTopic(user, program, plan, order++, perTopic, position);
+        }
+
+        program.setTotalTopics(plans.size());
         return toProgramResponse(programRepository.save(program));
+    }
+
+    /** Cấp câu cho một skill rồi ghi topic + bản copy trong một TX ngắn (§7.2 mốc 3). */
+    private StudyTopic createTopic(User user, StudyProgram program, SkillPlan plan, int order,
+                                   int perTopic, String position) {
+        // Mốc 1 + 2: chọn câu trong cell, chỉ gọi AI khi cell còn chỗ — KHÔNG giữ TX ở bước này.
+        // User chọn bộ: cấp cả bộ đó (bỏ qua questionsPerTopic), không gọi AI, không bù bộ khác.
+        AcquireResult acquired = plan.setId() == null
+                ? questionBankService.acquire(position, plan.skillName(), plan.difficulty(),
+                        QuestionType.ESSAY, questionLanguage, perTopic, user.getId())
+                : questionBankService.acquireFromStudy(position, plan.skillName(), plan.difficulty(),
+                        QuestionType.ESSAY, questionLanguage, plan.setId(), user.getId());
+
+        QuestionSet set = acquired.setId() == null
+                ? null
+                : questionSetRepository.findById(acquired.setId()).orElse(null);
+
+        StudyTopic topic = transactionTemplate.execute(status -> {
+            StudyTopic saved = topicRepository.save(StudyTopic.builder()
+                    .program(program)
+                    .set(set)
+                    .title(topicTitle(plan, set))
+                    .description(topicDescription(plan, set))
+                    .topicOrder(order)
+                    .difficulty(plan.difficulty())
+                    .skillTag(plan.skillName())
+                    .totalQuestions(acquired.served())
+                    .completedQuestions(0)
+                    .build());
+            for (Question question : acquired.questions()) {
+                question.setTopic(saved);
+            }
+            questionRepository.saveAll(acquired.questions());
+            return saved;
+        });
+        if (topic == null) {
+            throw new IllegalStateException("Không ghi được topic cho kỹ năng " + plan.skillName());
+        }
+        if (acquired.served() < acquired.requested()) {
+            log.warn("Topic '{}' chỉ cấp {}/{} câu — cell đã đạt trần, admin cần bù bộ (§7.4)",
+                    plan.skillName(), acquired.served(), acquired.requested());
+        }
+        return topic;
+    }
+
+    // Tiêu đề topic ghép skill user chọn với theme của bộ vừa cấp (spec §7.10).
+    private String topicTitle(SkillPlan plan, QuestionSet set) {
+        String theme = set == null || set.getTheme() == null || set.getTheme().isBlank() ? null : set.getTheme().trim();
+        return theme == null ? plan.skillName() : plan.skillName() + " · " + theme;
+    }
+
+    private String topicDescription(SkillPlan plan, QuestionSet set) {
+        String theme = set == null || set.getTheme() == null || set.getTheme().isBlank() ? null : set.getTheme().trim();
+        String base = "Luyện tập kỹ năng " + plan.skillName() + " với các câu hỏi phỏng vấn thực tế";
+        return theme == null ? base : base + " — chủ đề: " + theme;
     }
 
     @Override
@@ -167,21 +214,168 @@ public class StudyProgramServiceImpl implements StudyProgramService {
                 .map(this::toQuestionResponse);
     }
 
+    /**
+     * Chấm một câu (spec §13.2): MCQ chấm local, ESSAY gọi AI **ngoài** transaction,
+     * chỉ TX ngắn đầu (kiểm tra quyền) và cuối (ghi log + tiến độ).
+     */
     @Override
-    @Transactional
     public AnswerEvaluationResponse submitStudyAnswer(Long userId, Long topicId, SubmitStudyAnswerRequest request) {
-        StudyTopic topic = findOwnedTopic(userId, topicId);
+        AnswerTarget target = transactionTemplate.execute(
+                status -> loadAnswerTarget(userId, topicId, request.getQuestionId()));
+        if (target == null) {
+            throw new IllegalStateException("Không đọc được câu hỏi " + request.getQuestionId());
+        }
 
-        Question question = questionRepository.findByIdAndTopicId(request.getQuestionId(), topicId)
-                .orElseThrow(() -> new ResourceNotFoundException("Câu hỏi không tồn tại trong topic này"));
+        AnswerEvaluationResponse evaluation = target.questionType() == QuestionType.MCQ
+                ? gradeMultipleChoice(target, request.getAnswer())
+                : aiQuestionService.evaluateAnswer(target.questionText(), target.correctAnswer(),
+                        target.explanation(), request.getAnswer());
 
-        AnswerEvaluationResponse evaluation = aiQuestionService.evaluateAnswer(
-                question.getQuestionText(), question.getCorrectAnswer(),
-                question.getExplanation(), request.getAnswer());
-
-        recordAnswer(topic, question, request.getAnswer(), evaluation);
-        updateProgress(topic);
+        transactionTemplate.executeWithoutResult(status -> {
+            StudyTopic topic = findOwnedTopic(userId, topicId);
+            Question question = questionRepository.findByIdAndTopicId(target.questionId(), topicId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Câu hỏi không tồn tại trong topic này"));
+            recordAnswer(topic, question, request.getAnswer(), evaluation);
+            updateProgress(topic);
+        });
         return evaluation;
+    }
+
+    private AnswerTarget loadAnswerTarget(Long userId, Long topicId, Long questionId) {
+        findOwnedTopic(userId, topicId);
+        Question question = questionRepository.findByIdAndTopicId(questionId, topicId)
+                .orElseThrow(() -> new ResourceNotFoundException("Câu hỏi không tồn tại trong topic này"));
+        return new AnswerTarget(question.getId(), question.getQuestionType(), question.getQuestionText(),
+                question.getCorrectAnswer(), question.getExplanation());
+    }
+
+    /** MCQ chấm bằng {@code correct_answer} (key "A"), không gọi AI để tiết kiệm và không trễ. */
+    private AnswerEvaluationResponse gradeMultipleChoice(AnswerTarget target, String answer) {
+        String correct = target.correctAnswer() == null ? null : target.correctAnswer().trim();
+        boolean correctChoice = correct != null && !correct.isEmpty()
+                && correct.equalsIgnoreCase(answer == null ? "" : answer.trim());
+        String feedback = correctChoice
+                ? "Chính xác."
+                : "Chưa đúng. Đáp án đúng là " + (correct == null || correct.isEmpty() ? "(chưa có)" : correct) + ".";
+        return AnswerEvaluationResponse.builder()
+                .score(correctChoice ? 10.0 : 0.0)
+                .isCorrect(correctChoice)
+                .feedback(feedback)
+                .modelAnswer(correct)
+                .explanation(target.explanation())
+                .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<StudyHistoryItemResponse> getHistory(Long userId, Pageable pageable) {
+        Page<StudyProgram> page = programRepository.findByUserIdOrderByCreatedAtDesc(userId, pageable);
+        List<Long> programIds = page.getContent().stream().map(StudyProgram::getId).toList();
+        if (programIds.isEmpty()) {
+            return page.map(program -> historyItem(program, List.of(), null));
+        }
+        Map<Long, List<StudyTopic>> topicsByProgram = topicRepository
+                .findByProgramIdInOrderByTopicOrderAsc(programIds).stream()
+                .collect(Collectors.groupingBy(topic -> topic.getProgram().getId()));
+        Map<Long, StudyAnswerRepository.ProgramScoreProjection> scoresByProgram = studyAnswerRepository
+                .aggregateByProgramIds(programIds).stream()
+                .collect(Collectors.toMap(StudyAnswerRepository.ProgramScoreProjection::getProgramId, score -> score));
+        return page.map(program -> historyItem(program,
+                topicsByProgram.getOrDefault(program.getId(), List.of()),
+                scoresByProgram.get(program.getId())));
+    }
+
+    private StudyHistoryItemResponse historyItem(StudyProgram program, List<StudyTopic> topics,
+                                                 StudyAnswerRepository.ProgramScoreProjection score) {
+        int totalQuestions = topics.stream()
+                .mapToInt(topic -> topic.getTotalQuestions() == null ? 0 : topic.getTotalQuestions())
+                .sum();
+        return StudyHistoryItemResponse.builder()
+                .id(program.getId())
+                .title(program.getTitle())
+                .status(program.getStatus())
+                .skillCount(topics.size())
+                .totalQuestions(totalQuestions)
+                .answered(score == null || score.getAnsweredCount() == null ? 0 : score.getAnsweredCount().intValue())
+                .avgScore(score == null || score.getAverageScore() == null ? null : round(score.getAverageScore()))
+                .createdAt(program.getCreatedAt())
+                .completedAt(program.getCompletedAt())
+                .build();
+    }
+
+    @Override
+    public ProgramSummaryResponse getSummary(Long userId, Long programId) {
+        return programSummaryService.getSummary(userId, programId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<StudyTopicAnswersResponse> getProgramAnswers(Long userId, Long programId, Long topicId) {
+        findOwnedProgram(userId, programId);
+        return topicRepository.findByProgramIdOrderByTopicOrderAsc(programId).stream()
+                .filter(topic -> topicId == null || topicId.equals(topic.getId()))
+                .map(this::toTopicAnswers)
+                .toList();
+    }
+
+    private StudyTopicAnswersResponse toTopicAnswers(StudyTopic topic) {
+        Map<Long, StudyAnswer> answersByQuestion = studyAnswerRepository
+                .findByTopicIdOrderBySubmittedAtAsc(topic.getId()).stream()
+                .collect(Collectors.toMap(answer -> answer.getQuestion().getId(), answer -> answer,
+                        (first, second) -> second));
+        QuestionSet set = topic.getSet();
+        List<StudyQuestionAnswerResponse> questions = questionRepository.findByTopicId(topic.getId()).stream()
+                .map(question -> toQuestionAnswer(question, answersByQuestion.get(question.getId())))
+                .toList();
+        return StudyTopicAnswersResponse.builder()
+                .topicId(topic.getId())
+                .title(topic.getTitle())
+                .skillName(topic.getSkillTag())
+                .difficulty(topic.getDifficulty())
+                .setName(set == null ? null : set.getSetName())
+                .theme(set == null ? null : set.getTheme())
+                .questions(new ArrayList<>(questions))
+                .build();
+    }
+
+    // Câu chưa trả lời vẫn có dòng trong log (§13.3): chỉ thiếu userAnswer/score.
+    private StudyQuestionAnswerResponse toQuestionAnswer(Question question, StudyAnswer answer) {
+        StudyQuestionAnswerResponse.StudyQuestionAnswerResponseBuilder builder = StudyQuestionAnswerResponse.builder()
+                .questionId(question.getId())
+                .questionText(question.getQuestionText())
+                .archetype(question.getArchetype());
+        if (answer == null) {
+            return builder.build();
+        }
+        AnswerEvaluationResponse evaluation = parseEvaluation(answer.getAiEvaluation());
+        builder.userAnswer(answer.getAnswer())
+                .score(answer.getScore())
+                .isCorrect(answer.getIsCorrect())
+                .attemptCount(answer.getAttemptCount())
+                .submittedAt(answer.getSubmittedAt());
+        if (evaluation != null) {
+            builder.feedback(evaluation.getFeedback())
+                    .modelAnswer(evaluation.getModelAnswer())
+                    .strengths(new ArrayList<>(evaluation.getStrengths()))
+                    .improvements(new ArrayList<>(evaluation.getImprovements()));
+        }
+        return builder.build();
+    }
+
+    private AnswerEvaluationResponse parseEvaluation(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(json, AnswerEvaluationResponse.class);
+        } catch (Exception e) {
+            log.warn("ai_evaluation không đọc được, log chỉ còn điểm: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private static Double round(double value) {
+        return Math.round(value * 10) / 10.0;
     }
 
     private void recordAnswer(StudyTopic topic, Question question, String answer,
@@ -200,7 +394,19 @@ public class StudyProgramServiceImpl implements StudyProgramService {
         answerLog.setIsCorrect(evaluation.getIsCorrect());
         answerLog.setAttemptCount((answerLog.getAttemptCount() == null ? 0 : answerLog.getAttemptCount()) + 1);
         answerLog.setSubmittedAt(LocalDateTime.now());
+        // Giữ cả kết quả chấm dưới dạng JSON: chỉ lưu score thì feedback/modelAnswer bị mất (D21).
+        answerLog.setAiEvaluation(serializeEvaluation(evaluation));
+        answerLog.setGradedAt(LocalDateTime.now());
         studyAnswerRepository.save(answerLog);
+    }
+
+    private String serializeEvaluation(AnswerEvaluationResponse evaluation) {
+        try {
+            return objectMapper.writeValueAsString(evaluation);
+        } catch (Exception e) {
+            log.warn("Không serialize được ai_evaluation: {}", e.getMessage());
+            return null;
+        }
     }
 
     private StudyProgram findOwnedProgram(Long userId, Long programId) {
@@ -263,49 +469,49 @@ public class StudyProgramServiceImpl implements StudyProgramService {
         return Math.max(1, Math.min(50, value));
     }
 
-    private List<TopicPlan> buildTopics(CvParseResponse cvData, int maxTopics) {
-        List<TopicPlan> topics = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-
-        if (cvData.getSkills() != null) {
-            for (CvParseResponse.SkillData skill : cvData.getSkills()) {
-                if (topics.size() >= maxTopics) {
-                    break;
-                }
-                String name = skill.getName();
-                if (name == null || name.isBlank() || !seen.add(name.toLowerCase())) {
-                    continue;
-                }
-                topics.add(new TopicPlan(name, toDifficulty(skill.getProficiency()),
-                        "Luyện tập kỹ năng " + name, "Luyện tập kỹ năng " + name + " với các câu hỏi phỏng vấn thực tế"));
-            }
+    /**
+     * Chuẩn hóa danh sách skill user chọn (spec §7.10): bắt buộc, 1–5 skill sau khi gộp,
+     * skill trùng sau normalize gộp lại và giữ độ khó cao hơn.
+     */
+    private List<SkillPlan> resolveSkillPlans(List<GenerateProgramRequest.SkillSelection> skills) {
+        if (skills == null || skills.isEmpty()) {
+            throw new BadRequestException("Hãy chọn ít nhất 1 kỹ năng muốn luyện tập");
         }
-
-        if (cvData.getKnowledgeGaps() != null) {
-            for (String gap : cvData.getKnowledgeGaps()) {
-                if (topics.size() >= maxTopics) {
-                    break;
-                }
-                if (gap == null || gap.isBlank() || !seen.add(gap.toLowerCase())) {
-                    continue;
-                }
-                topics.add(new TopicPlan(gap, DifficultyLevel.INTERMEDIATE,
-                        "Bổ sung kiến thức còn thiếu: " + gap,
-                        "Ôn tập chủ đề " + gap + " để lấp khoảng trống kiến thức trong CV"));
+        Map<String, SkillPlan> merged = new LinkedHashMap<>();
+        for (GenerateProgramRequest.SkillSelection selection : skills) {
+            if (selection == null || selection.getSkillName() == null || selection.getSkillName().isBlank()) {
+                continue;
             }
+            String skillName = selection.getSkillName().trim();
+            // Phải trùng hàm với QuestionBankService.acquire, nếu lệch thì tra sai cell (§7.10).
+            String skillKey = SkillKeys.normalize(skillName);
+            if (skillKey.isEmpty()) {
+                continue;
+            }
+            DifficultyLevel difficulty = selection.getDifficulty() == null
+                    ? DifficultyLevel.INTERMEDIATE : selection.getDifficulty();
+            merged.merge(skillKey, new SkillPlan(skillName, difficulty, selection.getSetId()),
+                    (current, candidate) -> new SkillPlan(current.skillName(),
+                            higherDifficulty(current.difficulty(), candidate.difficulty()),
+                            current.setId() == null ? candidate.setId() : current.setId()));
         }
-        return topics;
+        if (merged.isEmpty()) {
+            throw new BadRequestException("Tên kỹ năng không hợp lệ");
+        }
+        if (merged.size() > MAX_SKILLS_PER_PROGRAM) {
+            throw new BadRequestException("Chỉ chọn tối đa " + MAX_SKILLS_PER_PROGRAM + " kỹ năng");
+        }
+        return List.copyOf(merged.values());
     }
 
-    private DifficultyLevel toDifficulty(ProficiencyLevel proficiency) {
-        if (proficiency == null) {
-            return DifficultyLevel.INTERMEDIATE;
+    private DifficultyLevel higherDifficulty(DifficultyLevel first, DifficultyLevel second) {
+        if (first == null) {
+            return second;
         }
-        return switch (proficiency) {
-            case BEGINNER -> DifficultyLevel.BEGINNER;
-            case ADVANCED, EXPERT -> DifficultyLevel.ADVANCED;
-            default -> DifficultyLevel.INTERMEDIATE;
-        };
+        if (second == null) {
+            return first;
+        }
+        return first.ordinal() >= second.ordinal() ? first : second;
     }
 
     private StudyProgramResponse toProgramResponse(StudyProgram program) {
@@ -361,6 +567,12 @@ public class StudyProgramServiceImpl implements StudyProgramService {
         }
     }
 
-    private record TopicPlan(String skillTag, DifficultyLevel difficulty, String title, String description) {
+    // setId null = hệ thống tự chọn bộ; có giá trị = cấp đúng bộ user chọn ở màn danh sách.
+    private record SkillPlan(String skillName, DifficultyLevel difficulty, Long setId) {
+    }
+
+    // Dữ liệu cần để chấm một câu, đọc trong TX ngắn rồi dùng ngoài TX.
+    private record AnswerTarget(Long questionId, QuestionType questionType, String questionText,
+                                String correctAnswer, String explanation) {
     }
 }

@@ -1,6 +1,10 @@
 package com.aiinterview.platform.service.interview.impl;
 
 import com.aiinterview.platform.common.exception.AIServiceException;
+import com.aiinterview.platform.model.dto.AiProgramSummary;
+import com.aiinterview.platform.model.dto.ProgramAnswerSample;
+import com.aiinterview.platform.model.dto.SetGeneration;
+import com.aiinterview.platform.model.dto.SetGenerationContext;
 import com.aiinterview.platform.model.dto.response.AnswerEvaluationResponse;
 import com.aiinterview.platform.model.entity.Question;
 import com.aiinterview.platform.model.enums.DifficultyLevel;
@@ -19,12 +23,17 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class AIQuestionServiceImpl implements AIQuestionService {
+
+    private static final double MAX_SCORE = 10.0;
+    // Ngưỡng "đạt" trùng score-low-threshold của cooldown (spec §4.7): dưới 6 là phải học lại sớm.
+    private static final double PASS_SCORE = 6.0;
 
     private final OpenAiClient openAiClient;
     private final ObjectMapper objectMapper;
@@ -95,11 +104,62 @@ public class AIQuestionServiceImpl implements AIQuestionService {
     }
 
     @Override
+    public SetGeneration generateSet(SetGenerationContext ctx) {
+        if (ctx.skillKey() == null || ctx.skillKey().isBlank()) {
+            throw new AIServiceException("Skill trống, không thể sinh bộ câu hỏi");
+        }
+
+        JsonNode root = openAiClient.chatJson(buildSetPrompt(ctx));
+        String theme = root.path("theme").asText("").trim();
+        if (theme.isEmpty()) {
+            // Không có theme thì cả bộ mất mạch liên kết, không thể lưu thành bộ hợp lệ.
+            throw new AIServiceException("AI trả dữ liệu không hợp lệ: thiếu field 'theme'");
+        }
+        JsonNode arr = root.path("questions");
+        if (!arr.isArray()) {
+            throw new AIServiceException("AI trả dữ liệu không hợp lệ: thiếu field 'questions'");
+        }
+
+        List<SetGeneration.GeneratedQuestion> questions = new ArrayList<>();
+        for (JsonNode item : arr) {
+            String text = item.path("question_text").asText("").trim();
+            if (text.isEmpty()) {
+                log.warn("Bỏ qua câu hỏi trống từ AI");
+                continue;
+            }
+            questions.add(new SetGeneration.GeneratedQuestion(
+                    text,
+                    textOrNull(item, "correct_answer"),
+                    textOrNull(item, "explanation"),
+                    serializeOptions(item, ctx.type()),
+                    item.path("archetype").asText(""),
+                    item.path("difficulty").asText("")));
+        }
+        if (questions.isEmpty()) {
+            throw new AIServiceException("Không sinh được câu hỏi nào cho bộ mới");
+        }
+        return new SetGeneration(theme, root.path("concept").asText("").trim(), questions);
+    }
+
+    @Override
     public AnswerEvaluationResponse evaluateAnswer(String questionText, String expectedAnswer,
                                                    String questionExplanation, String userAnswer) {
-        String prompt = buildEvaluationPrompt(questionText, expectedAnswer, userAnswer);
+        String prompt = buildEvaluationPrompt(questionText, expectedAnswer, questionExplanation, userAnswer);
         JsonNode node = openAiClient.chatJsonEval(prompt);
         return mapEvaluation(node, expectedAnswer, questionExplanation);
+    }
+
+    @Override
+    public AiProgramSummary evaluateProgramProgress(List<ProgramAnswerSample> samples) {
+        if (samples == null || samples.isEmpty()) {
+            throw new AIServiceException("Chưa có câu trả lời nào để đánh giá");
+        }
+        JsonNode node = openAiClient.chatJsonEval(buildProgramSummaryPrompt(samples));
+        return new AiProgramSummary(
+                textOrDefault(node.path("level").asText(null), "INTERMEDIATE"),
+                stringList(node.path("strengths")),
+                stringList(node.path("gaps")),
+                parseNextSteps(node.path("next_steps")));
     }
 
     @Override
@@ -141,7 +201,7 @@ public class AIQuestionServiceImpl implements AIQuestionService {
 
     private String serializeOptions(JsonNode item, QuestionType type) {
         JsonNode options = item.path("options");
-        if (!options.isArray() || options.isEmpty() || type != QuestionType.MCQ) {
+        if (!options.isArray() || options.isEmpty() || !type.isMultipleChoice()) {
             return null;
         }
         try {
@@ -164,24 +224,72 @@ public class AIQuestionServiceImpl implements AIQuestionService {
     }
 
     private AnswerEvaluationResponse mapEvaluation(JsonNode node, String modelAnswer, String explanation) {
-        double score = node.path("score").isNumber() ? node.path("score").asDouble() : 0.0;
+        List<AnswerEvaluationResponse.Criterion> criteria = parseCriteria(node.path("criteria"));
+        // Có breakdown thì tổng điểm do server cộng lại: tin "score" AI tự khai sẽ cho ra
+        // trường hợp 8.5 điểm nhưng một tiêu chí 0 điểm.
+        double score = criteria.isEmpty() ? jsonScore(node) : criteriaScore(criteria);
 
-        Boolean isCorrect = null;
-        if (node.path("is_correct").isBoolean()) {
-            isCorrect = node.path("is_correct").asBoolean();
-        } else if (node.path("is_correct").isNumber()) {
-            isCorrect = node.path("is_correct").asInt() != 0;
-        }
+        Boolean isCorrect = criteria.isEmpty() ? jsonCorrect(node) : score >= PASS_SCORE;
 
+        String aiModelAnswer = requiredText(node, "model_answer");
         return AnswerEvaluationResponse.builder()
                 .score(score)
                 .isCorrect(isCorrect)
                 .feedback(requiredText(node, "feedback"))
-                .modelAnswer(modelAnswer)
+                // AI phải trả model_answer tách khỏi feedback; thiếu thì giữ đáp án chuẩn của pool.
+                .modelAnswer(aiModelAnswer.isBlank() ? modelAnswer : aiModelAnswer)
                 .explanation(explanation)
+                .criteria(criteria)
                 .strengths(stringList(node.path("strengths")))
                 .improvements(stringList(node.path("improvements")))
                 .build();
+    }
+
+    private double jsonScore(JsonNode node) {
+        return node.path("score").isNumber() ? node.path("score").asDouble() : 0.0;
+    }
+
+    private Boolean jsonCorrect(JsonNode node) {
+        if (node.path("is_correct").isBoolean()) {
+            return node.path("is_correct").asBoolean();
+        }
+        if (node.path("is_correct").isNumber()) {
+            return node.path("is_correct").asInt() != 0;
+        }
+        return null;
+    }
+
+    private double criteriaScore(List<AnswerEvaluationResponse.Criterion> criteria) {
+        double total = 0.0;
+        for (AnswerEvaluationResponse.Criterion criterion : criteria) {
+            total += criterion.getScore() == null ? 0.0 : criterion.getScore();
+        }
+        return Math.min(MAX_SCORE, total);
+    }
+
+    private List<AnswerEvaluationResponse.Criterion> parseCriteria(JsonNode node) {
+        List<AnswerEvaluationResponse.Criterion> criteria = new ArrayList<>();
+        if (!node.isArray()) {
+            return criteria;
+        }
+        for (JsonNode item : node) {
+            String name = item.path("name").asText("").trim();
+            if (name.isEmpty()) {
+                continue;
+            }
+            criteria.add(AnswerEvaluationResponse.Criterion.builder()
+                    .name(name)
+                    .score(item.path("score").asDouble(0.0))
+                    .maxScore(item.path("max_score").isNumber() ? item.path("max_score").asDouble() : null)
+                    .comment(item.path("comment").asText(""))
+                    .build());
+        }
+        return criteria;
+    }
+
+    private String textOrNull(JsonNode item, String field) {
+        JsonNode value = item.path(field);
+        return value.isMissingNode() || value.isNull() ? null : value.asText();
     }
 
     private String requiredText(JsonNode node, String field) {
@@ -204,7 +312,7 @@ public class AIQuestionServiceImpl implements AIQuestionService {
 
     private String buildQuestionPrompt(String position, String skill,
                                        DifficultyLevel difficulty, QuestionType type, int count) {
-        boolean mcq = type == QuestionType.MCQ;
+        boolean mcq = type.isMultipleChoice();
         String optionsRule = mcq
                 ? "- For MCQ questions: provide exactly 4 options as an array of objects "
                 + "[{\"key\": \"A\", \"text\": \"Option text\"}, ...] and set \"correct_answer\" to the key (e.g. \"A\") of the correct option.\n"
@@ -247,33 +355,267 @@ public class AIQuestionServiceImpl implements AIQuestionService {
                 .replace("{{options_field}}", optionsField);
     }
 
-    private String buildEvaluationPrompt(String questionText, String expectedAnswer, String userAnswer) {
+    /**
+     * Prompt contract 5 khối (spec §6): theme, archetype_quota, coherence, exclusions, coverage.
+     * Thiếu một khối là bộ sinh ra sẽ trùng lặp hoặc rời rạc — không phải chuyện chất lượng câu chữ.
+     */
+    private String buildSetPrompt(SetGenerationContext ctx) {
+        boolean mcq = ctx.type() != null && ctx.type().isMultipleChoice();
+        String optionsRule = mcq
+                ? "- Each question must carry exactly 4 options: [{\"key\": \"A\", \"text\": \"...\"}, {\"key\": \"B\", ...},"
+                + " {\"key\": \"C\", ...}, {\"key\": \"D\", ...}]; \"correct_answer\" is the key of the right option.\n"
+                : "";
+        String optionsField = mcq
+                ? "\"options\": [{\"key\": \"A\", \"text\": \"Option A\"}, {\"key\": \"B\", \"text\": \"Option B\"}, {\"key\": \"C\", \"text\": \"Option C\"}, {\"key\": \"D\", \"text\": \"Option D\"}]\n"
+                : "\"options\": null\n";
+        String skill = ctx.skillName() == null || ctx.skillName().isBlank() ? ctx.skillKey() : ctx.skillName();
+
         return """
-                Evaluate the following study answer.
-                IMPORTANT: Use the same language as the question and answers below.
+                Design ONE coherent question set for the skill "{{skill}}".
+                Level: {{level}} | Question type: {{type}} | Language: {{language}} | Scope: {{scope}}
+
+                ## theme
+                - Pick ONE concrete context that all questions live in (e.g. "local dev setup", "CI pipeline",
+                  "debugging a production incident", "system design for a payment service").
+                - Put that context in the root field "theme", written in the same language as the questions.
+                - Every question must be answerable inside that context.
+                {{theme_exclusions}}
+                {{requested_theme}}
+
+                ## archetype_quota
+                Produce exactly {{count}} questions with this distribution:
+                {{quota}}
+
+                Archetype meaning:
+                  DEFINITION  = define or explain a single concept
+                  COMPARISON  = compare two or more concepts
+                  APPLICATION = apply a concept to a concrete situation
+                  DEBUGGING   = find the bug in a snippet, config or command
+                  TRADE_OFF   = weigh two valid options against each other
+                  SCENARIO    = open-ended system / incident / process situation
+
+                ## coherence
+                - Questions must build on each other inside the theme: foundations first, depth increasing.
+                - A later question may reference an earlier idea but must be answerable on its own.
+
+                ## exclusions
+                {{exclusions}}
+
+                ## coverage
+                {{coverage}}
+                - Every question must add something the other questions in this set do not already cover.
+
+                {{options_rule}}Return ONLY this JSON object:
+                {
+                  "theme": "chosen context",
+                  "concept": "sub-area label",
+                  "questions": [
+                    {
+                      "archetype": "DEFINITION",
+                      "difficulty": "{{level}}",
+                      "question_text": "Your question here",
+                      "correct_answer": "Expected answer",
+                      "explanation": "Why this answer is correct",
+                      {{options_field}}
+                    }
+                  ]
+                }
+
+                STRICT: "questions" must be an array with exactly {{count}} items, each with one of the archetype
+                values above. No markdown, no extra text.
+                """
+                .replace("{{skill}}", skill)
+                .replace("{{level}}", ctx.difficulty() == null ? "MIXED" : ctx.difficulty().name())
+                .replace("{{type}}", ctx.type() == null ? "ESSAY" : ctx.type().name())
+                .replace("{{language}}", ctx.language() == null ? "en" : ctx.language())
+                .replace("{{scope}}", ctx.scope() == null ? "STUDY" : ctx.scope().name())
+                .replace("{{count}}", String.valueOf(ctx.targetSize()))
+                .replace("{{theme_exclusions}}", themeExclusions(ctx))
+                .replace("{{requested_theme}}", requestedThemeBlock(ctx))
+                .replace("{{quota}}", quotaBlock(ctx))
+                .replace("{{exclusions}}", exclusionsBlock(ctx))
+                .replace("{{coverage}}", coverageBlock(ctx))
+                .replace("{{options_rule}}", optionsRule)
+                .replace("{{options_field}}", optionsField);
+    }
+
+    private String themeExclusions(SetGenerationContext ctx) {
+        if (ctx.existingThemes().isEmpty()) {
+            return "- No theme has been used in this cell yet.";
+        }
+        return "- Do NOT reuse these themes already used in this cell: " + String.join(" | ", ctx.existingThemes());
+    }
+
+    /**
+     * Khối chủ đề do user yêu cầu khi tự tạo bộ. Rỗng khi user không nhập gì — lúc đó AI tự chọn
+     * theme như luồng topUp, nên không được chèn dòng trống vào prompt.
+     */
+    private String requestedThemeBlock(SetGenerationContext ctx) {
+        if (ctx.requestedTheme() == null || ctx.requestedTheme().isBlank()) {
+            return "";
+        }
+        return "- REQUIRED context from the learner: \"" + ctx.requestedTheme().trim()
+                + "\". The root \"theme\" MUST be this context, translated to the question language;"
+                + " do not pick a different one.";
+    }
+
+    private String quotaBlock(SetGenerationContext ctx) {
+        if (ctx.archetypeQuota().isEmpty()) {
+            return "  Spread the questions across DEFINITION, COMPARISON, APPLICATION, DEBUGGING, TRADE_OFF and SCENARIO.";
+        }
+        StringBuilder block = new StringBuilder();
+        ctx.archetypeQuota().forEach((archetype, count) -> block
+                .append("  ").append(archetype.name()).append(" x").append(count).append('\n'));
+        return block.toString().trim();
+    }
+
+    private String exclusionsBlock(SetGenerationContext ctx) {
+        if (ctx.existingTexts().isEmpty()) {
+            return "- This cell has no questions yet; still avoid generic textbook wording.";
+        }
+        StringBuilder block = new StringBuilder(
+                "- Do NOT repeat or rephrase any of these existing questions "
+                        + "(same concept in other words counts as a repeat):\n");
+        int index = 1;
+        for (String text : ctx.existingTexts()) {
+            block.append("  ").append(index++).append(". ").append(text).append('\n');
+        }
+        return block.toString().trim();
+    }
+
+    private String coverageBlock(SetGenerationContext ctx) {
+        if (!ctx.constraintConcepts().isEmpty()) {
+            // Skill đã có taxonomy admin: concept chỉ được chọn trong danh sách, không đặt nhãn mới.
+            return "- The root field \"concept\" MUST be exactly one of these keys: "
+                    + String.join(", ", ctx.constraintConcepts())
+                    + "\n- Do not invent a new concept label.";
+        }
+        String existing = ctx.existingConcepts().isEmpty() ? "(none yet)" : String.join(", ", ctx.existingConcepts());
+        return "- Propose the root field \"concept\" yourself: a short label of 1-4 words for the sub-area covered.\n"
+                + "- Concepts already covered for this skill: " + existing + "\n"
+                + "- Only propose a new concept if it is genuinely different from the ones above.";
+    }
+
+    /**
+     * Chấm theo rubric cố định 4 tiêu chí (tổng 10) thay vì để AI tự nghĩ thang điểm.
+     * {@code expectedAnswer} đóng vai mẫu tham chiếu — câu đúng nhưng khác chữ vẫn được điểm,
+     * nếu bắt AI so khớp chữ với mẫu thì mọi câu diễn đạt lại đều bị trừ oan.
+     */
+    private String buildEvaluationPrompt(String questionText, String expectedAnswer,
+                                         String questionExplanation, String userAnswer) {
+        return """
+                Evaluate the following study answer against a fixed rubric.
+                IMPORTANT: Use the same language as the question and the answer below.
 
                 Question: {{question}}
-                Expected Answer: {{expected}}
+                Reference answer (a SAMPLE of a good answer, not the only correct one): {{expected}}
+                Explanation (why the reference is good, may be empty): {{explanation}}
                 User's Answer: {{answer}}
 
-                Score the answer from 0 to 10 based on:
-                1. Accuracy (correctness of the answer)
-                2. Completeness (did they cover all aspects of the expected answer)
-                3. Technical depth (understanding of concepts)
+                Rubric — score each criterion independently, never above its maximum:
+                  1. core_definition      (max 3) names and defines the key concepts the question asks about;
+                                                a wrong or missing definition means 0.
+                  2. answers_the_question (max 3) directly addresses what was asked; drifting to a related
+                                                topic loses points even when the content itself is correct.
+                  3. key_points_covered   (max 2) covers the main points of the reference answer; a valid
+                                                alternative wording counts, a missing main point does not.
+                  4. depth                (max 2) adds a concrete example, comparison or trade-off that shows
+                                                real understanding.
+
+                Rules:
+                - The reference answer only shows the expected key points; accept any correct wording.
+                - The criteria sum is the final score (max 10). Never give 9-10 when a criterion is 0.
+                - feedback: 2-4 sentences naming the criteria that failed and what is missing. No generic praise.
+                - model_answer: a complete reference answer, separate from feedback.
+                - Judge only what the user wrote; never invent content they did not mention.
 
                 Return a JSON object with exactly these fields:
                 {
-                  "score": 8.5,
+                  "criteria": [
+                    {"name": "core_definition", "score": 2, "max_score": 3, "comment": "what is defined or missing"},
+                    {"name": "answers_the_question", "score": 3, "max_score": 3, "comment": "..."},
+                    {"name": "key_points_covered", "score": 1, "max_score": 2, "comment": "..."},
+                    {"name": "depth", "score": 1, "max_score": 2, "comment": "..."}
+                  ],
+                  "score": 7.0,
                   "is_correct": true,
                   "feedback": "Clear, specific feedback in the same language as the answer",
-                  "strengths": ["Strength 1", "Strength 2"],
-                  "improvements": ["Improvement 1", "Improvement 2"]
+                  "model_answer": "Complete reference answer",
+                  "strengths": ["Strength 1"],
+                  "improvements": ["Improvement 1"]
                 }
 
                 STRICT: Only return this JSON object. No markdown, no extra text.
                 """
                 .replace("{{question}}", questionText == null ? "" : questionText)
                 .replace("{{expected}}", expectedAnswer == null ? "" : expectedAnswer)
+                .replace("{{explanation}}", questionExplanation == null ? "" : questionExplanation)
                 .replace("{{answer}}", userAnswer == null ? "" : userAnswer);
+    }
+
+    /**
+     * Prompt nhận xét tổng (spec §13.5): chỉ đưa các dòng đã trả lời, buộc AI bám dữ liệu
+     * thay vì suy diễn nội dung user chưa học.
+     */
+    private String buildProgramSummaryPrompt(List<ProgramAnswerSample> samples) {
+        StringBuilder answered = new StringBuilder();
+        for (ProgramAnswerSample sample : samples) {
+            answered.append("- skill=").append(textOrDefault(sample.skillName(), "unknown"))
+                    .append("; subtopic=").append(textOrDefault(sample.subtopicKey(), ""))
+                    .append("; archetype=").append(sample.archetype() == null ? "UNKNOWN" : sample.archetype())
+                    .append("; score=")
+                    .append(sample.score() == null ? "NA" : String.format(Locale.ROOT, "%.1f", sample.score()))
+                    .append('\n');
+        }
+        return """
+                Write a short progress review for a study program using ONLY the answered questions below.
+
+                Answered questions (skill; subtopic; archetype; score 0-10):
+                {{answers}}
+
+                Rules:
+                - Use only these rows. Never mention a skill or subtopic that is not listed.
+                - level: infer from the average score and how many archetypes are covered
+                  (BEGINNER / INTERMEDIATE / ADVANCED).
+                - strengths: 2-4 specific points supported by the high scores.
+                - gaps: 2-4 points, each naming the skill and the subtopic where the score is low or missing.
+                - next_steps: 1-3 items, each {skill, subtopic, reason}; use a listed subtopic key,
+                  or an empty string when no subtopic applies.
+                - Same language as the skill/subtopic data (English unless the data is Vietnamese).
+
+                Return a JSON object with exactly these fields:
+                {
+                  "level": "INTERMEDIATE",
+                  "strengths": ["..."],
+                  "gaps": ["..."],
+                  "next_steps": [
+                    {"skill": "docker", "subtopic": "volumes", "reason": "..."}
+                  ]
+                }
+
+                STRICT: Only return this JSON object. No markdown, no extra text.
+                """
+                .replace("{{answers}}", answered.toString().trim());
+    }
+
+    private List<AiProgramSummary.NextStep> parseNextSteps(JsonNode node) {
+        List<AiProgramSummary.NextStep> steps = new ArrayList<>();
+        if (!node.isArray()) {
+            return steps;
+        }
+        for (JsonNode item : node) {
+            String skill = textOrDefault(item.path("skill").asText(null), null);
+            if (skill == null) {
+                continue;
+            }
+            steps.add(new AiProgramSummary.NextStep(skill,
+                    textOrDefault(item.path("subtopic").asText(null), null),
+                    textOrDefault(item.path("reason").asText(null), null)));
+        }
+        return steps;
+    }
+
+    private String textOrDefault(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value.trim();
     }
 }
