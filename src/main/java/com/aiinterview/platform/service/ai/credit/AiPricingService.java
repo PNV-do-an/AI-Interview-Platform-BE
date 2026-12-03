@@ -1,0 +1,273 @@
+package com.aiinterview.platform.service.ai.credit;
+
+import com.aiinterview.platform.common.exception.AiPriceNotConfiguredException;
+import com.aiinterview.platform.config.AiCreditProperties;
+import com.aiinterview.platform.model.entity.AiPrice;
+import com.aiinterview.platform.model.repository.AiPriceRepository;
+import com.aiinterview.platform.service.ai.credit.model.AiResolvedPrice;
+import com.aiinterview.platform.service.ai.credit.model.AiUsage;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Resolve bảng giá, ước tính giữ chỗ, tính chi phí provider/billed và snapshot đơn giá.
+ *
+ * <p>Tiền tệ là micro-credit (µc) và mọi phép làm tròn dùng {@code ceil} tại
+ * mốc µc, tính tổng rồi mới ceil (không ceil từng phần rồi cộng).</p>
+ */
+@Service
+@RequiredArgsConstructor
+public class AiPricingService {
+
+    public static final String UNIT_TEXT_INPUT = "TEXT_INPUT";
+    public static final String UNIT_TEXT_OUTPUT = "TEXT_OUTPUT";
+    public static final String UNIT_AUDIO_SECOND = "AUDIO_SECOND";
+    public static final String UNIT_FIXED_REQUEST = "FIXED_REQUEST";
+
+    /** Provider nội bộ cho giá cố định theo feature. */
+    public static final String INTERNAL_PROVIDER = "internal";
+
+    /** Biên an toàn 20% khi giữ chỗ (AC-RESERVE-01). */
+    private static final double RESERVE_SAFETY_RATIO = 0.20d;
+
+    private static final int TOKEN_BYTES_HEURISTIC = 4;
+
+    private final AiPriceRepository priceRepository;
+    private final ObjectMapper objectMapper;
+    private final AiCreditProperties properties;
+
+    private final ConcurrentHashMap<String, CachedPrice> priceCache = new ConcurrentHashMap<>();
+
+    public AiResolvedPrice resolvePrice(String featureCode, String provider, String model) {
+        return resolvePriceAt(featureCode, provider, model, Instant.now());
+    }
+
+    /**
+     * Biến thể nhận thời điểm để test/đối soát xác định. Cache TTL vẫn theo cấu hình.
+     */
+    public AiResolvedPrice resolvePriceAt(String featureCode, String provider, String model, Instant at) {
+        String cacheKey = featureCode + '|' + provider + '|' + model;
+        if (properties.getPriceCacheSeconds() > 0) {
+            CachedPrice cached = priceCache.get(cacheKey);
+            if (cached != null && Duration.between(cached.cachedAt(), Instant.now()).getSeconds()
+                    < properties.getPriceCacheSeconds()) {
+                return cached.price();
+            }
+        }
+        AiResolvedPrice resolved = loadPrice(featureCode, provider, model, at);
+        if (properties.getPriceCacheSeconds() > 0) {
+            priceCache.put(cacheKey, new CachedPrice(resolved, Instant.now()));
+        }
+        return resolved;
+    }
+
+    /** Xoá cache giá (dùng cho test và cho admin invalidate ở mốc sau). */
+    public void clearCache() {
+        priceCache.clear();
+    }
+
+    /**
+     * Ước tính giữ chỗ tối đa cho một lần gọi.
+     *
+     * <p>METERED: {@code ceil(ceil(estInputTokens × 1,2) × rateIn + maxOutputTokens × rateOut)}.
+     * Biên an toàn áp lên phần input theo ví dụ tính mẫu AC-RESERVE-01
+     * (12.000 ký tự → 3.000 token → 3.600 token; 3.600×150 + 2.048×600 = 1.768.800 µc).</p>
+     */
+    public long estimateReserveMicro(AiResolvedPrice price, String systemPrompt, String userPrompt,
+                                     int maxOutputTokens) {
+        if (price.isFixedRequest()) {
+            return Math.max(0L, price.getFixedMicro());
+        }
+        long estimatedInputTokens = estimateInputTokens(systemPrompt, userPrompt);
+        long safetyAdjustedInputTokens = (long) Math.ceil(estimatedInputTokens * (1 + RESERVE_SAFETY_RATIO));
+        long outputTokens = Math.max(0, maxOutputTokens);
+        return ceilMicro((double) safetyAdjustedInputTokens * price.getInputRateMicroPerToken()
+                + (double) outputTokens * price.getOutputRateMicroPerToken());
+    }
+
+    public long estimateReserveMicro(String featureCode, String provider, String model,
+                                     String systemPrompt, String userPrompt, int maxOutputTokens) {
+        return estimateReserveMicro(resolvePrice(featureCode, provider, model), systemPrompt, userPrompt,
+                maxOutputTokens);
+    }
+
+    /** {@code ceil(utf8Bytes(system+user)/4)}. */
+    public long estimateInputTokens(String systemPrompt, String userPrompt) {
+        long bytes = utf8Length(systemPrompt) + utf8Length(userPrompt);
+        return (bytes + TOKEN_BYTES_HEURISTIC - 1) / TOKEN_BYTES_HEURISTIC;
+    }
+
+    /**
+     * Chi phí provider thật của mọi attempt: cộng token trước, ceil một lần.
+     */
+    public long computeProviderCostMicro(AiResolvedPrice price, List<AiUsage> usages) {
+        if (price.isFixedRequest()) {
+            return 0L;
+        }
+        long inputTokens = 0L;
+        long outputTokens = 0L;
+        if (usages != null) {
+            for (AiUsage usage : usages) {
+                if (usage == null) {
+                    continue;
+                }
+                inputTokens += nz(usage.getPromptTokens());
+                outputTokens += nz(usage.getCompletionTokens());
+            }
+        }
+        return ceilMicro((double) inputTokens * price.getInputRateMicroPerToken()
+                + (double) outputTokens * price.getOutputRateMicroPerToken());
+    }
+
+    public long computeProviderCostMicro(AiResolvedPrice price, AiUsage usage) {
+        return computeProviderCostMicro(price, usage == null ? List.of() : List.of(usage));
+    }
+
+    /**
+     * Tiền thực thu user: chỉ tính usage của attempt thắng.
+     */
+    public long computeBilledMicro(AiResolvedPrice price, AiUsage winningUsage) {
+        if (price.isFixedRequest()) {
+            return Math.max(0L, price.getFixedMicro());
+        }
+        if (winningUsage == null) {
+            return 0L;
+        }
+        return ceilMicro((double) nz(winningUsage.getPromptTokens()) * price.getInputRateMicroPerToken()
+                + (double) nz(winningUsage.getCompletionTokens()) * price.getOutputRateMicroPerToken());
+    }
+
+    /**
+     * Phiên bản bảng giá đã áp cho request, dùng cho header {@code X-AI-Price-Version}.
+     *
+     * <p>Giá trị là id dòng giá thật đã dùng ({@code FIXED:<id>} hoặc
+     * {@code METERED:<inputId>/<outputId>}), để client/đối soát biết request chạy theo
+     * dòng giá nào mà không cần đọc {@code price_snapshot}.</p>
+     */
+    public String priceVersion(AiResolvedPrice price) {
+        if (price == null) {
+            return null;
+        }
+        if (price.isFixedRequest()) {
+            return price.getFixedPriceId() == null ? null : "FIXED:" + price.getFixedPriceId();
+        }
+        if (price.getInputPriceId() == null && price.getOutputPriceId() == null) {
+            return null;
+        }
+        return "METERED:" + price.getInputPriceId() + "/" + price.getOutputPriceId();
+    }
+
+    /**
+     * Snapshot JSON để lưu vào {@code ai_credit_tx.price_snapshot}. Đọc lại giao dịch
+     * cũ dùng snapshot này, không join bảng giá.
+     */
+    public String snapshot(AiResolvedPrice price) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("featureCode", price.getFeatureCode());
+        map.put("provider", price.getProvider());
+        map.put("model", price.getModel());
+        map.put("billingType", price.getBillingType());
+        map.put("priceId", price.isFixedRequest() ? price.getFixedPriceId() : price.getInputPriceId());
+        map.put("fixedPriceId", price.getFixedPriceId());
+        map.put("inputPriceId", price.getInputPriceId());
+        map.put("outputPriceId", price.getOutputPriceId());
+        map.put("fixedMicro", price.getFixedMicro());
+        map.put("inputRateMicroPerToken", price.getInputRateMicroPerToken());
+        map.put("outputRateMicroPerToken", price.getOutputRateMicroPerToken());
+        map.put("audioRateMicroPerSecond", price.getAudioRateMicroPerSecond());
+        map.put("effectiveFrom", toIso(price.isFixedRequest()
+                ? price.getFixedEffectiveFrom() : price.getInputEffectiveFrom()));
+        map.put("inputEffectiveFrom", toIso(price.getInputEffectiveFrom()));
+        map.put("outputEffectiveFrom", toIso(price.getOutputEffectiveFrom()));
+        try {
+            return objectMapper.writeValueAsString(map);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Không tạo được price snapshot", e);
+        }
+    }
+
+    private AiResolvedPrice loadPrice(String featureCode, String provider, String model, Instant at) {
+        Optional<AiPrice> input = priceRepository
+                .findFirstByProviderAndModelAndUnitAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
+                        provider, model, UNIT_TEXT_INPUT, at);
+        Optional<AiPrice> output = priceRepository
+                .findFirstByProviderAndModelAndUnitAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
+                        provider, model, UNIT_TEXT_OUTPUT, at);
+        Optional<AiPrice> audio = priceRepository
+                .findFirstByProviderAndModelAndUnitAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
+                        provider, model, UNIT_AUDIO_SECOND, at);
+
+        // Ưu tiên METERED khi có đủ giá input/output; FIXED_REQUEST là fallback cho
+        // feature không gọi AI hoặc chưa cấu hình giá token.
+        if (input.isPresent() && output.isPresent()) {
+            AiPrice in = input.get();
+            AiPrice out = output.get();
+            return AiResolvedPrice.builder()
+                    .featureCode(featureCode)
+                    .provider(provider)
+                    .model(model)
+                    .billingType(AiResolvedPrice.BILLING_METERED)
+                    .inputPriceId(in.getId())
+                    .outputPriceId(out.getId())
+                    .inputRateMicroPerToken(nz(in.getPriceMicroPerUnit()))
+                    .outputRateMicroPerToken(nz(out.getPriceMicroPerUnit()))
+                    .audioRateMicroPerSecond(audio.map(a -> nz(a.getPriceMicroPerUnit())).orElse(0L))
+                    .inputEffectiveFrom(in.getEffectiveFrom())
+                    .outputEffectiveFrom(out.getEffectiveFrom())
+                    .build();
+        }
+
+        Optional<AiPrice> fixed = priceRepository
+                .findFirstByProviderAndModelAndUnitAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
+                        INTERNAL_PROVIDER, featureCode, UNIT_FIXED_REQUEST, at);
+        if (fixed.isPresent()) {
+            AiPrice row = fixed.get();
+            return AiResolvedPrice.builder()
+                    .featureCode(featureCode)
+                    .provider(provider)
+                    .model(model)
+                    .billingType(AiResolvedPrice.BILLING_FIXED)
+                    .fixedMicro(nz(row.getPriceMicroPerUnit()))
+                    .fixedPriceId(row.getId())
+                    .fixedEffectiveFrom(row.getEffectiveFrom())
+                    .build();
+        }
+        throw new AiPriceNotConfiguredException(
+                "Chưa cấu hình giá cho feature=" + featureCode
+                        + " provider=" + provider + " model=" + model);
+    }
+
+    private static long utf8Length(String value) {
+        return value == null ? 0L : value.getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    private static long nz(Integer value) {
+        return value == null ? 0L : value;
+    }
+
+    private static long nz(Long value) {
+        return value == null ? 0L : value;
+    }
+
+    private static long ceilMicro(double value) {
+        return value <= 0 ? 0L : (long) Math.ceil(value);
+    }
+
+    private static String toIso(Instant instant) {
+        return instant == null ? null : instant.toString();
+    }
+
+    private record CachedPrice(AiResolvedPrice price, Instant cachedAt) {
+    }
+}

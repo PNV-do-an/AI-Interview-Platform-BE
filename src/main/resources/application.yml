@@ -121,6 +121,16 @@ ai:
   tts-voice: alloy
   max-tokens: 4096
   temperature: 0.3
+  # AI credit metering (M2a). Default trong AiCreditProperties vẫn dùng được khi thiếu block này.
+  credit:
+    monthly-grant-credits: ${AI_CREDIT_MONTHLY_GRANT:20}
+    monthly-cap-credits: ${AI_CREDIT_MONTHLY_CAP:200}
+    reservation-ttl-seconds: 120
+    price-cache-seconds: 60
+    rate-limit-per-minute: ${AI_CREDIT_RATE_LIMIT_PER_MINUTE:20}
+    # Tắt job dọn reservation treo trong test: ai.credit.maintenance-enabled=false
+    maintenance-enabled: ${AI_CREDIT_MAINTENANCE_ENABLED:true}
+    maintenance-interval-ms: 60000
 
 # File Storage
 storage:
