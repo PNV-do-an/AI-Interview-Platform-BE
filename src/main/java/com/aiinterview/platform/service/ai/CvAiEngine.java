@@ -131,6 +131,53 @@ public class CvAiEngine {
         return sb.toString();
     }
 
+    /** Generates a CV body from candidate profile, CV skills and target job using a named template. */
+    public String generateCv(User candidate, String templateId, List<String> skills, Integer experienceYears,
+                            JobDescription job, List<String> matchedSkills) {
+        String name = candidate.getFullName();
+        String email = candidate.getEmail() != null ? candidate.getEmail() : "";
+        String position = job != null && job.getPosition() != null && !job.getPosition().isBlank()
+                ? job.getPosition()
+                : job != null ? job.getTitle() : "Vị trí ứng tuyển";
+        String company = job != null ? job.getCompanyName() : "";
+        String topSkills = skills == null || skills.isEmpty()
+                ? "Học hỏi nhanh, trách nhiệm cao"
+                : String.join(", ", skills.subList(0, Math.min(8, skills.size())));
+        String expPhrase = experienceYears != null && experienceYears > 0
+                ? experienceYears + " năm kinh nghiệm"
+                : "Fresher / mới tốt nghiệp";
+
+        String template = templateId == null ? "modern" : templateId.toLowerCase();
+        StringBuilder sb = new StringBuilder();
+        if ("classic".equals(template)) {
+            sb.append("# ").append(name).append("\n");
+            sb.append(email).append("\n\n");
+            sb.append("## Mục tiêu nghề nghiệp\n");
+            sb.append("Ứng tuyển vị trí ").append(position);
+            if (!company.isBlank()) sb.append(" tại ").append(company);
+            sb.append(".\n\n");
+            sb.append("## Kỹ năng\n").append(topSkills).append("\n\n");
+            sb.append("## Kinh nghiệm\n").append(expPhrase).append("\n\n");
+            sb.append("## Học vấn\n").append("Cập nhật theo hồ sơ.\n");
+        } else if ("minimal".equals(template)) {
+            sb.append(name).append(" | ").append(email).append("\n");
+            sb.append(position).append("\n");
+            sb.append("Skills: ").append(topSkills).append("\n");
+            sb.append("Experience: ").append(expPhrase).append("\n");
+        } else {
+            sb.append("=== CV: ").append(name).append(" ===\n");
+            sb.append("Email: ").append(email).append("\n");
+            sb.append("Vị trí mục tiêu: ").append(position).append("\n\n");
+            sb.append("Tóm tắt: ").append(expPhrase).append("; ").append(topSkills).append(".\n\n");
+            sb.append("Kỹ năng chính: ").append(topSkills).append("\n");
+            if (matchedSkills != null && !matchedSkills.isEmpty()) {
+                sb.append("Kỹ năng phù hợp JD: ").append(String.join(", ", matchedSkills)).append("\n");
+            }
+            sb.append("\nKinh nghiệm & học vấn: cập nhật theo hồ sơ ứng viên.\n");
+        }
+        return sb.toString();
+    }
+
     private boolean containsAny(String text, String... keywords) {
         for (String k : keywords) {
             if (text.contains(k)) return true;

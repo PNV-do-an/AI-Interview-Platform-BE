@@ -12,6 +12,7 @@ import com.aiinterview.platform.model.enums.Role;
 import com.aiinterview.platform.model.repository.OrderRepository;
 import com.aiinterview.platform.model.repository.ServicePackageRepository;
 import com.aiinterview.platform.service.infra.EmailService;
+import com.aiinterview.platform.service.payment.WalletService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -46,6 +47,7 @@ class OrderServiceImplTest {
     private OrderRepository orderRepository;
     private ServicePackageRepository servicePackageRepository;
     private EmailService emailService;
+    private WalletService walletService;
 
     private User buyer;
     private User otherBuyer;
@@ -56,7 +58,8 @@ class OrderServiceImplTest {
         orderRepository = mock(OrderRepository.class);
         servicePackageRepository = mock(ServicePackageRepository.class);
         emailService = mock(EmailService.class);
-        service = new OrderServiceImpl(orderRepository, servicePackageRepository, emailService);
+        walletService = mock(WalletService.class);
+        service = new OrderServiceImpl(orderRepository, servicePackageRepository, emailService, walletService);
 
         // 3 vai: chu don, nguoi mua khac (test quyen), staff (duoc xem moi don)
         buyer = user(20L, "candidate@example.com", "Candidate User", Role.ROLE_USER);
@@ -111,7 +114,7 @@ class OrderServiceImplTest {
         // Assert: gia va ten goi duoc chep tai thoi diem mua (goi doi gia sau khong anh huong don cu)
         assertThat(response.getAmount()).isEqualTo(299_000L);
         assertThat(response.getPackageName()).isEqualTo("Goi Pro");
-        assertThat(response.getPaymentMethod()).isEqualTo("VNPAY");
+        assertThat(response.getPaymentMethod()).isEqualTo("PAYOS");
 
         // Assert: orderCode duoc sinh theo tien to ORD- va chua thanh toan nen paidAt null
         assertThat(response.getOrderCode()).startsWith("ORD-");
@@ -292,7 +295,7 @@ class OrderServiceImplTest {
     private OrderRequest request() {
         OrderRequest request = new OrderRequest();
         request.setPackageId(PACKAGE_ID);
-        request.setPaymentMethod("VNPAY");
+        request.setPaymentMethod("PAYOS");
         return request;
     }
 
@@ -316,7 +319,7 @@ class OrderServiceImplTest {
                 .packageName("Goi Pro")
                 .amount(299_000L)
                 .status(status)
-                .paymentMethod("VNPAY")
+                .paymentMethod("PAYOS")
                 .createdAt(LocalDateTime.now())
                 .build();
     }

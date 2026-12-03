@@ -75,6 +75,9 @@ app:
     expiration: 86400000
     refresh-expiration: 604800000
   frontend-url: ${FRONTEND_URL:http://localhost:3000}
+  # URL public của backend. Render tự cấp RENDER_EXTERNAL_URL; nhờ đó return/cancel URL
+  # của payOS không còn rơi về localhost khi deploy mà quên đặt PAYOS_RETURN_URL.
+  public-base-url: "${APP_PUBLIC_BASE_URL:${RENDER_EXTERNAL_URL:http://localhost:8081}}"
   # Scan CV: ngưỡng lệch (điểm phần trăm) giữa vị trí user chọn và gợi ý tốt nhất để gắn
   # cảnh báo POSITION_MISMATCH. Cảnh báo không chặn upload, chỉ để FE gợi ý đổi vị trí.
   cv:
