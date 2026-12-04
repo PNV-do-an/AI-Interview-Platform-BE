@@ -9,13 +9,16 @@
 -- cho lượt học mới (spec §4.5).
 
 -- 1. skill_subtopic phải tạo trước vì question_set có FK trỏ tới.
+-- Cot enum dung MySQL ENUM de khop @Enumerated(EnumType.STRING) + MySQLDialect cua
+-- Hibernate 6: ddl-auto=validate so sanh kieu, column VARCHAR(16) se bao
+-- "wrong column type ... expecting enum(...)".
 CREATE TABLE IF NOT EXISTS skill_subtopic (
     id            BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
     skill_key     VARCHAR(100) NOT NULL,
     subtopic_key  VARCHAR(100) NOT NULL,
     subtopic_name VARCHAR(120) NOT NULL,
-    source        VARCHAR(16)  NOT NULL,
-    status        VARCHAR(16)  NOT NULL DEFAULT 'ACTIVE',
+    source        ENUM('ADMIN', 'AI_SUGGESTED') NOT NULL,
+    status        ENUM('ACTIVE', 'MERGED') NOT NULL DEFAULT 'ACTIVE',
     sort_order    INT          NOT NULL DEFAULT 0,
     created_at    DATETIME     NULL,
     UNIQUE KEY uk_skill_subtopic (skill_key, subtopic_key),
@@ -27,11 +30,11 @@ CREATE TABLE IF NOT EXISTS skill_subtopic (
 CREATE TABLE IF NOT EXISTS question_set (
     id              BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
     set_name        VARCHAR(120) NOT NULL,
-    scope           VARCHAR(16)  NOT NULL,
+    scope           ENUM('STUDY', 'INTERVIEW') NOT NULL,
     skill_key       VARCHAR(100) NOT NULL,
     skill_name      VARCHAR(255) NULL,
-    difficulty      VARCHAR(20)  NOT NULL,
-    question_type   VARCHAR(20)  NOT NULL,
+    difficulty      ENUM('BEGINNER', 'INTERMEDIATE', 'ADVANCED', 'MIXED') NOT NULL,
+    question_type   ENUM('MCQ', 'ESSAY') NOT NULL,
     language        VARCHAR(8)   NOT NULL,
     theme           VARCHAR(255) NOT NULL,
     subtopic_id     BIGINT       NOT NULL,
@@ -71,13 +74,13 @@ SET @has_study_program := EXISTS(SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE T
 SET @sql := IF(@has_question = 0 OR EXISTS(SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'question' AND COLUMN_NAME = 'set_id'), 'DO 0', 'ALTER TABLE question ADD COLUMN set_id BIGINT NULL');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
-SET @sql := IF(@has_question = 0 OR EXISTS(SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'question' AND COLUMN_NAME = 'archetype'), 'DO 0', 'ALTER TABLE question ADD COLUMN archetype VARCHAR(20) NULL');
+SET @sql := IF(@has_question = 0 OR EXISTS(SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'question' AND COLUMN_NAME = 'archetype'), 'DO 0', 'ALTER TABLE question ADD COLUMN archetype ENUM(''DEFINITION'',''COMPARISON'',''APPLICATION'',''DEBUGGING'',''TRADE_OFF'',''SCENARIO'') NULL');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 SET @sql := IF(@has_question = 0 OR EXISTS(SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'question' AND COLUMN_NAME = 'content_key'), 'DO 0', 'ALTER TABLE question ADD COLUMN content_key VARCHAR(64) NULL');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
-SET @sql := IF(@has_question = 0 OR EXISTS(SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'question' AND COLUMN_NAME = 'review_status'), 'DO 0', 'ALTER TABLE question ADD COLUMN review_status VARCHAR(16) NOT NULL DEFAULT ''AUTO_APPROVED''');
+SET @sql := IF(@has_question = 0 OR EXISTS(SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'question' AND COLUMN_NAME = 'review_status'), 'DO 0', 'ALTER TABLE question ADD COLUMN review_status ENUM(''AUTO_APPROVED'',''APPROVED'',''REJECTED'') NOT NULL DEFAULT ''AUTO_APPROVED''');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- Bản copy giao cho topic có content_key = NULL; MySQL cho phép nhiều NULL

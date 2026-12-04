@@ -3,6 +3,8 @@ package com.aiinterview.platform.model.entity;
 import com.aiinterview.platform.model.enums.WalletTxType;
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDateTime;
 
@@ -25,7 +27,12 @@ public class WalletTransaction {
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
+    /**
+     * Luu VARCHAR chu khong dung ENUM native cua MySQL: them loai giao dich moi (PAYOS_TOPUP,
+     * AI_CREDIT_*, ...) phai khong can ALTER bang. Xem V12 + WalletTransactionTypeColumnMigration.
+     */
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(nullable = false, length = 40)
     private WalletTxType type;
 

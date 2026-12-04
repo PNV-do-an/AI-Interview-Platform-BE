@@ -78,6 +78,20 @@ app:
   # URL public của backend. Render tự cấp RENDER_EXTERNAL_URL; nhờ đó return/cancel URL
   # của payOS không còn rơi về localhost khi deploy mà quên đặt PAYOS_RETURN_URL.
   public-base-url: "${APP_PUBLIC_BASE_URL:${RENDER_EXTERNAL_URL:http://localhost:8081}}"
+  # payOS: mua goi truc tiep (khong con nap vi). return/cancel URL mac dinh duoc dung
+  # tu app.public-base-url de deploy khong bi quay ve localhost; dat PAYOS_RETURN_URL /
+  # PAYOS_CANCEL_URL khi can tro sang domain khac.
+  payos:
+    client-id: ${PAYOS_CLIENT_ID:}
+    api-key: ${PAYOS_API_KEY:}
+    checksum-key: ${PAYOS_CHECKSUM_KEY:}
+    base-url: ${PAYOS_BASE_URL:https://api-merchant.payos.vn}
+    return-url: "${PAYOS_RETURN_URL:${app.public-base-url}/api/v1/payment/payos/return}"
+    cancel-url: "${PAYOS_CANCEL_URL:${app.public-base-url}/api/v1/payment/payos/cancel}"
+    # Doi soat giao dich treo (PENDING) moi phut theo cron ben trong service.
+    reconcile-enabled: ${PAYOS_RECONCILE_ENABLED:true}
+    reconcile-lookback-hours: ${PAYOS_RECONCILE_LOOKBACK_HOURS:24}
+    reconcile-batch-size: ${PAYOS_RECONCILE_BATCH_SIZE:50}
   # Scan CV: ngưỡng lệch (điểm phần trăm) giữa vị trí user chọn và gợi ý tốt nhất để gắn
   # cảnh báo POSITION_MISMATCH. Cảnh báo không chặn upload, chỉ để FE gợi ý đổi vị trí.
   cv:

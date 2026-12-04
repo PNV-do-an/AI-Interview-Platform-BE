@@ -483,7 +483,10 @@ PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 SET @sql := IF(EXISTS(SELECT 1 FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'question' AND INDEX_NAME = 'uk_question_fingerprint'), 'DO 0', 'CREATE UNIQUE INDEX `uk_question_fingerprint` ON `question` (`fingerprint`)');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
-SET @sql := IF(EXISTS(SELECT 1 FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'question' AND INDEX_NAME = 'uk_question_skill_content'), 'DO 0', 'CREATE UNIQUE INDEX `uk_question_skill_content` ON `question` (`skill_key`, `content_key`)');
+-- content_key duoc V14 moi them: tren DB trang, V13 chay truoc nen phai guard ca cot,
+-- khong thi "Key column 'content_key' doesn't exist in table" va flyway dung giua chung.
+SET @sql := IF(EXISTS(SELECT 1 FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'question' AND INDEX_NAME = 'uk_question_skill_content')
+  OR NOT EXISTS(SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'question' AND COLUMN_NAME = 'content_key'), 'DO 0', 'CREATE UNIQUE INDEX `uk_question_skill_content` ON `question` (`skill_key`, `content_key`)');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 SET @sql := IF(EXISTS(SELECT 1 FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'recovery_codes' AND INDEX_NAME = 'idx_recovery_user_used'), 'DO 0', 'CREATE INDEX `idx_recovery_user_used` ON `recovery_codes` (`user_id`, `used_at`)');
