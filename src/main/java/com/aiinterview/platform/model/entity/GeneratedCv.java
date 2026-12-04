@@ -29,6 +29,10 @@ public class GeneratedCv {
     @Column(columnDefinition = "TEXT")
     private String content;
 
+    /** JSON dữ liệu form builder (null với CV tạo bằng AI). */
+    @Column(columnDefinition = "LONGTEXT")
+    private String data;
+
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
 

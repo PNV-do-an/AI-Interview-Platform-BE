@@ -9,4 +9,6 @@ import java.util.List;
 public interface GeneratedCvRepository extends JpaRepository<GeneratedCv, Long> {
 
     List<GeneratedCv> findByCandidateOrderByUpdatedAtDesc(User candidate);
+
+    long countByTemplateId(String templateId);
 }
