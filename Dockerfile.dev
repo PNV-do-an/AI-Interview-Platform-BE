@@ -1,0 +1,24 @@
+# Dev Dockerfile for Spring Boot backend with hot reload
+# Uses mvn spring-boot:run + spring-boot-devtools. A small watcher recompiles on src changes.
+FROM maven:3.9.6-eclipse-temurin-17
+
+WORKDIR /app
+
+# inotify-tools for source change watching
+RUN apt-get update && apt-get install -y --no-install-recommends inotify-tools \
+    && rm -rf /var/lib/apt/lists/*
+
+# Cache dependencies
+COPY pom.xml ./
+RUN mvn dependency:go-offline -B
+
+# Source is bind-mounted in docker-compose.dev.yml for hot reload.
+COPY src ./src
+
+ENV MAVEN_OPTS="-Xmx1g"
+ENV SPRING_DEVTOOLS_RESTART_ENABLED=true
+
+EXPOSE 8080 35729
+
+# Compile on source changes; devtools triggers restart when target/classes updates.
+CMD ["sh", "-c", "mvn -DskipTests spring-boot:run -Dspring-boot.run.jvmArguments='-Duser.timezone=Asia/Ho_Chi_Minh' & APP_PID=$!; while inotifywait -r -e modify,create,delete,move /app/src; do mvn -DskipTests compile; done; wait $APP_PID"]

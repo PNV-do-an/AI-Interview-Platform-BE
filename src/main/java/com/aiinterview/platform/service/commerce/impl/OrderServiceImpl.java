@@ -31,7 +31,6 @@ public class OrderServiceImpl implements OrderService {
     private final OrderRepository orderRepository;
     private final ServicePackageRepository servicePackageRepository;
     private final EmailService emailService;
-    private final com.aiinterview.platform.service.payment.WalletService walletService;
 
     @Override
     @Transactional
@@ -57,24 +56,33 @@ public class OrderServiceImpl implements OrderService {
 
     @Override
     @Transactional
-    public OrderResponse pay(User buyer, Long orderId) {
-        Order order = ownOrder(buyer, orderId);
+    public OrderResponse markPaidFromGateway(Long orderId) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng"));
+        if (order.getStatus() == OrderStatus.PAID) {
+            return OrderResponse.from(order);
+        }
         if (order.getStatus() != OrderStatus.PENDING) {
             throw new BadRequestException("Chỉ đơn hàng ở trạng thái chờ thanh toán mới có thể thanh toán");
         }
-        walletService.debitAvailable(buyer, order.getAmount(), "PACKAGE_PURCHASE", "ORDER", order.getId(),
-                "ORDER-PAY-" + order.getId(), "Thanh toan don hang " + order.getOrderCode());
         order.setStatus(OrderStatus.PAID);
         order.setPaidAt(LocalDateTime.now());
+        order.setPaymentMethod("PAYOS");
         order = orderRepository.save(order);
 
-        emailService.sendOrderConfirmationEmail(
-                buyer.getEmail(),
-                buyer.getFullName(),
-                order.getPackageName(),
-                order.getAmount(),
-                order.getOrderCode());
-        log.info("Order {} paid by {} via {}", order.getOrderCode(), buyer.getEmail(), order.getPaymentMethod());
+        // Tien da duoc cong thanh toan thu: mail loi khong duoc rollback trang thai PAID.
+        try {
+            emailService.sendOrderConfirmationEmail(
+                    order.getUser().getEmail(),
+                    order.getUser().getFullName(),
+                    order.getPackageName(),
+                    order.getAmount(),
+                    order.getOrderCode());
+        } catch (Exception e) {
+            log.error("Order {} paid but confirmation email failed: {}",
+                    order.getOrderCode(), e.getMessage());
+        }
+        log.info("Order {} paid via payOS", order.getOrderCode());
         return OrderResponse.from(order);
     }
 

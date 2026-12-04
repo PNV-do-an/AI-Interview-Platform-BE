@@ -1,5 +1,6 @@
 package com.aiinterview.platform.model.entity;
 
+import com.aiinterview.platform.model.enums.PayosPurpose;
 import com.aiinterview.platform.model.enums.PayosStatus;
 import jakarta.persistence.*;
 import lombok.*;
@@ -33,6 +34,26 @@ public class PayosTransaction {
 
     @Column(length = 20)
     private String description;
+
+    /**
+     * Muc dich giao dich. Ban ghi cu (truoc khi bo nap tien) co the de null — duoc coi la
+     * {@link PayosPurpose#TOPUP} khi doi soat.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private PayosPurpose purpose;
+
+    /** ID don hang khi purpose = ORDER. */
+    @Column(name = "reference_id")
+    private Long referenceId;
+
+    /** NORMAL | ADVANCED khi purpose = PLAN. */
+    @Column(name = "plan_code", length = 20)
+    private String planCode;
+
+    /** MONTHLY | YEARLY khi purpose = PLAN. */
+    @Column(name = "billing_cycle", length = 20)
+    private String billingCycle;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)

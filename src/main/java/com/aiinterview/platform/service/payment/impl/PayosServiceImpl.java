@@ -7,10 +7,15 @@ import com.aiinterview.platform.model.dto.request.PayosWebhookRequest;
 import com.aiinterview.platform.model.dto.response.PayosCreateResponse;
 import com.aiinterview.platform.model.dto.response.PayosStatusResponse;
 import com.aiinterview.platform.model.entity.PayosTransaction;
+import com.aiinterview.platform.model.entity.Order;
 import com.aiinterview.platform.model.entity.User;
+import com.aiinterview.platform.model.enums.InterviewPlan;
+import com.aiinterview.platform.model.enums.PayosPurpose;
 import com.aiinterview.platform.model.enums.PayosStatus;
+import com.aiinterview.platform.model.repository.OrderRepository;
 import com.aiinterview.platform.model.repository.PayosTransactionRepository;
 import com.aiinterview.platform.model.repository.UserRepository;
+import com.aiinterview.platform.service.commerce.OrderService;
 import com.aiinterview.platform.service.payment.PayosService;
 import com.aiinterview.platform.service.payment.WalletService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -59,6 +64,8 @@ public class PayosServiceImpl implements PayosService {
 
     private final PayosTransactionRepository txnRepository;
     private final WalletService walletService;
+    private final OrderService orderService;
+    private final OrderRepository orderRepository;
     private final UserRepository userRepository;
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate;
@@ -66,12 +73,16 @@ public class PayosServiceImpl implements PayosService {
 
     public PayosServiceImpl(PayosTransactionRepository txnRepository,
                             WalletService walletService,
+                            OrderService orderService,
+                            OrderRepository orderRepository,
                             UserRepository userRepository,
                             ObjectMapper objectMapper,
                             RestTemplateBuilder restTemplateBuilder,
                             PlatformTransactionManager transactionManager) {
         this.txnRepository = txnRepository;
         this.walletService = walletService;
+        this.orderService = orderService;
+        this.orderRepository = orderRepository;
         this.userRepository = userRepository;
         this.objectMapper = objectMapper;
         this.restTemplate = restTemplateBuilder
@@ -110,10 +121,34 @@ public class PayosServiceImpl implements PayosService {
     private int reconcileBatchSize;
 
     @Override
-    // Không dùng @Transactional ở đây: nếu gọi payOS lỗi sau khi đã lưu, transaction sẽ
-    // rollback và mất bản ghi -> /return không tìm thấy đơn dù payOS đã tạo lệnh thanh
-    // toán. Mỗi lần save tự commit để webhook/scheduler vẫn có row để đối soát.
-    public PayosCreateResponse createPayment(User user, long amount, String description) {
+    public PayosCreateResponse createForOrder(User user, Long orderId) {
+        if (orderId == null) throw new BadRequestException("Thiếu mã đơn hàng cần thanh toán");
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng"));
+        if (!order.getUser().getId().equals(user.getId())) {
+            throw new ForbiddenException("Bạn không có quyền thanh toán đơn hàng này");
+        }
+        if (order.getStatus() != com.aiinterview.platform.model.enums.OrderStatus.PENDING) {
+            throw new BadRequestException("Chỉ đơn hàng ở trạng thái chờ thanh toán mới có thể thanh toán");
+        }
+        long amount = order.getAmount() == null ? 0L : order.getAmount();
+        if (amount <= 0) throw new BadRequestException("Số tiền đơn hàng không hợp lệ");
+        return create(user, amount, orderDescription(order.getId()),
+                PayosPurpose.ORDER, order.getId(), null, null);
+    }
+
+    @Override
+    public PayosCreateResponse createForPlan(User user, String plan, String billingCycle) {
+        String planCode = normalizePlan(plan);
+        String cycle = normalizeCycle(billingCycle);
+        long amount = priceOf(planCode);
+        return create(user, amount, planDescription(planCode, user.getId()),
+                PayosPurpose.PLAN, null, planCode, cycle);
+    }
+
+    private PayosCreateResponse create(User user, long amount, String description,
+                                       PayosPurpose purpose, Long referenceId,
+                                       String planCode, String billingCycle) {
         if (amount <= 0) throw new BadRequestException("Số tiền phải lớn hơn 0");
         requireConfig();
 
@@ -127,6 +162,10 @@ public class PayosServiceImpl implements PayosService {
                 .orderCode(orderCode)
                 .amount(amount)
                 .description(desc)
+                .purpose(purpose)
+                .referenceId(referenceId)
+                .planCode(planCode)
+                .billingCycle(billingCycle)
                 .status(PayosStatus.PENDING)
                 .build();
         txnRepository.save(txn);
@@ -160,8 +199,8 @@ public class PayosServiceImpl implements PayosService {
             txn.setPaymentLinkId(data.path("paymentLinkId").asText(""));
             txnRepository.save(txn);
 
-            log.info("payOS create OK orderCode={} amount={} returnUrl={} cancelUrl={}",
-                    orderCode, amount, effectiveReturnUrl, effectiveCancelUrl);
+            log.info("payOS create OK orderCode={} purpose={} amount={} returnUrl={} cancelUrl={}",
+                    orderCode, purpose, amount, effectiveReturnUrl, effectiveCancelUrl);
 
             return PayosCreateResponse.builder()
                     .checkoutUrl(checkoutUrl)
@@ -177,6 +216,39 @@ public class PayosServiceImpl implements PayosService {
             txnRepository.save(txn);
             throw new BadRequestException("Không thể kết nối payOS: " + e.getMessage());
         }
+    }
+
+    private String normalizePlan(String plan) {
+        String value = plan == null ? "" : plan.trim().toUpperCase(Locale.ROOT);
+        if (!value.equals("NORMAL") && !value.equals("ADVANCED")) {
+            throw new BadRequestException("Gói nâng cấp không hợp lệ");
+        }
+        return value;
+    }
+
+    private String normalizeCycle(String cycle) {
+        String value = cycle == null ? "" : cycle.trim().toUpperCase(Locale.ROOT);
+        if (!value.equals("MONTHLY") && !value.equals("YEARLY")) {
+            throw new BadRequestException("Chu kỳ thanh toán không hợp lệ");
+        }
+        return value;
+    }
+
+    private long priceOf(String planCode) {
+        return "NORMAL".equals(planCode) ? 99_000L : 299_000L;
+    }
+
+    /** payOS giới hạn 9 ký tự: DH<orderId>. */
+    private String orderDescription(Long orderId) {
+        return "DH" + orderId;
+    }
+
+    /** payOS giới hạn 9 ký tự: N<userId> hoac A<userId> de khoi phuc khi mat ban ghi local. */
+    private String planDescription(String planCode, Long userId) {
+        String prefix = "ADVANCED".equals(planCode) ? "A" : "N";
+        String id = String.valueOf(userId == null ? 0L : userId);
+        if (id.length() > 8) id = id.substring(id.length() - 8);
+        return prefix + id;
     }
 
     @Override
@@ -315,29 +387,39 @@ public class PayosServiceImpl implements PayosService {
         }
 
         PayosTransaction latest = txnRepository.findByOrderCode(orderCode).orElse(txn);
+        PayosPurpose purpose = latest.getPurpose() == null ? PayosPurpose.TOPUP : latest.getPurpose();
         return PayosStatusResponse.builder()
                 .orderCode(latest.getOrderCode())
                 .status(latest.getStatus().name())
                 .amount(latest.getAmount())
                 .paymentLinkId(latest.getPaymentLinkId())
+                .purpose(purpose.name())
+                .orderId(purpose == PayosPurpose.ORDER ? latest.getReferenceId() : null)
+                .plan(purpose == PayosPurpose.PLAN ? latest.getPlanCode() : null)
+                .billingCycle(purpose == PayosPurpose.PLAN ? latest.getBillingCycle() : null)
                 .build();
     }
 
     /**
-     * Khôi phục giao dịch khi bản ghi local bị mất (thường do createPayment bị rollback
-     * sau khi payOS đã tạo đơn). Chỉ tin dữ liệu payOS đã verify chữ ký. userId được
-     * lấy từ description do chính backend sinh ra lúc tạo đơn, nên kẻ tấn công không
-     * thể tự gán ví khác. Idempotency key PAYOS-&lt;orderCode&gt; chặn cộng tiền trùng.
+     * Khôi phục giao dịch khi bản ghi local bị mất. Chỉ tin dữ liệu payOS đã verify chữ ký.
+     * Mục đích + đối tượng được lấy từ description do backend sinh ra lúc tạo đơn
+     * (DH&lt;orderId&gt;, N/A&lt;userId&gt;, NAP&lt;userId&gt; legacy), nên kẻ tấn công không thể
+     * tự gán đơn/người dùng khác.
      */
     private boolean recoverMissingTransaction(long orderCode) {
         if (isBlank(clientId) || isBlank(apiKey) || isBlank(checksumKey)) return false;
         PaymentQueryResult result = queryPayment(orderCode);
         if (result == null || result.status() != PayosStatus.SUCCESS) return false;
 
-        Long userId = extractUserId(result.description());
-        if (userId == null || userRepository.findById(userId).isEmpty()) {
-            log.warn("payOS recover orderCode={} cannot resolve user from description='{}'",
+        RecoveryTarget target = parseTarget(result.description());
+        if (target == null || userRepository.findById(target.userId()).isEmpty()) {
+            log.warn("payOS recover orderCode={} cannot resolve target from description='{}'",
                     orderCode, result.description());
+            return false;
+        }
+        if (target.expectedAmount() != null && target.expectedAmount() != result.amount()) {
+            log.warn("payOS recover orderCode={} amount mismatch: provider={} expected={}",
+                    orderCode, result.amount(), target.expectedAmount());
             return false;
         }
 
@@ -350,27 +432,35 @@ public class PayosServiceImpl implements PayosService {
                 return;
             }
             PayosTransaction restored = PayosTransaction.builder()
-                    .userId(userId)
+                    .userId(target.userId())
                     .orderCode(orderCode)
                     .amount(result.amount())
                     .description(result.description())
+                    .purpose(target.purpose())
+                    .referenceId(target.referenceId())
+                    .planCode(target.planCode())
+                    .billingCycle(target.billingCycle())
                     .status(PayosStatus.PENDING)
                     .paymentLinkId(result.paymentLinkId())
                     .reference(result.reference())
                     .build();
             txnRepository.save(restored);
             confirmSuccess(restored, result.paymentLinkId(), result.reference());
-            log.info("payOS recovered missing orderCode={} userId={} amount={}",
-                    orderCode, userId, result.amount());
+            log.info("payOS recovered missing orderCode={} purpose={} userId={} amount={}",
+                    orderCode, target.purpose(), target.userId(), result.amount());
         });
         return true;
     }
 
     /**
-     * description lúc tạo đơn: NAP&lt;id 6 chữ số&gt; (định dạng mới, parse trực tiếp) hoặc
-     * NAPTIEN&lt;id&gt; (legacy, bị cắt 9 ký tự nên chỉ tin khi prefix xác định duy nhất 1 user).
+     * description lúc tạo đơn:
+     * <ul>
+     *   <li>DH&lt;orderId&gt; — mua goi dich vu</li>
+     *   <li>N&lt;userId&gt; / A&lt;userId&gt; — nang cap NORMAL/ADVANCED</li>
+     *   <li>NAP&lt;userId 6 chữ số&gt; / NAPTIEN&lt;id&gt; — nạp ví legacy</li>
+     * </ul>
      */
-    private Long extractUserId(String description) {
+    private RecoveryTarget parseTarget(String description) {
         if (isBlank(description)) return null;
         String raw = description.trim().toUpperCase(Locale.ROOT);
 
@@ -380,23 +470,51 @@ public class PayosServiceImpl implements PayosService {
             if (userRepository.countByIdPrefix(prefix) != 1L) return null;
             try {
                 long id = Long.parseLong(prefix);
-                return id > 0 ? id : null;
+                return id > 0 ? new RecoveryTarget(PayosPurpose.TOPUP, id, null, null, null, null) : null;
             } catch (NumberFormatException e) {
                 return null;
             }
         }
 
-        Matcher m = Pattern.compile("^NAP(\\d{6})$").matcher(raw);
-        if (!m.matches()) return null;
-        try {
-            long id = Long.parseLong(m.group(1));
-            return id > 0 ? id : null;
-        } catch (NumberFormatException e) {
-            return null;
+        Matcher topup = Pattern.compile("^NAP(\\d{6})$").matcher(raw);
+        if (topup.matches()) {
+            try {
+                long id = Long.parseLong(topup.group(1));
+                return id > 0 ? new RecoveryTarget(PayosPurpose.TOPUP, id, null, null, null, null) : null;
+            } catch (NumberFormatException e) {
+                return null;
+            }
         }
+
+        Matcher orderMatcher = Pattern.compile("^DH(\\d{1,7})$").matcher(raw);
+        if (orderMatcher.matches()) {
+            try {
+                long orderId = Long.parseLong(orderMatcher.group(1));
+                return orderRepository.findById(orderId)
+                        .map(order -> new RecoveryTarget(PayosPurpose.ORDER,
+                                order.getUser().getId(), order.getId(), null, null, order.getAmount()))
+                        .orElse(null);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+
+        Matcher planMatcher = Pattern.compile("^([AN])(\\d{1,8})$").matcher(raw);
+        if (planMatcher.matches()) {
+            try {
+                long userId = Long.parseLong(planMatcher.group(2));
+                if (userId <= 0) return null;
+                String planCode = "A".equals(planMatcher.group(1)) ? "ADVANCED" : "NORMAL";
+                return new RecoveryTarget(PayosPurpose.PLAN, userId, null, planCode, "MONTHLY",
+                        priceOf(planCode));
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return null;
     }
 
-    /** Đánh dấu thành công + cộng ví. Gọi lại nhiều lần vẫn chỉ cộng 1 lần. */
+    /** Đánh dấu thành công và hoàn tất đúng mục đích giao dịch. Gọi lại nhiều lần vẫn idempotent. */
     private void confirmSuccess(PayosTransaction txn, String paymentLinkId, String reference) {
         if (txn.getStatus() == PayosStatus.SUCCESS) return;
         txn.setStatus(PayosStatus.SUCCESS);
@@ -404,12 +522,39 @@ public class PayosServiceImpl implements PayosService {
         if (!isBlank(reference)) txn.setReference(reference);
         txnRepository.save(txn);
 
-        User user = userRepository.findById(txn.getUserId()).orElse(null);
-        if (user != null) {
-            walletService.creditAvailable(user, txn.getAmount(), "PAYOS_TOPUP", "PAYOS",
-                    txn.getId(), "PAYOS-" + txn.getOrderCode(),
-                    "Nap tien qua payOS " + txn.getOrderCode());
+        PayosPurpose purpose = txn.getPurpose() == null ? PayosPurpose.TOPUP : txn.getPurpose();
+        switch (purpose) {
+            case ORDER -> {
+                if (txn.getReferenceId() == null) {
+                    log.warn("payOS orderCode={} marked ORDER but missing orderId", txn.getOrderCode());
+                    return;
+                }
+                orderService.markPaidFromGateway(txn.getReferenceId());
+            }
+            case PLAN -> {
+                User user = userRepository.findById(txn.getUserId()).orElse(null);
+                if (user == null || isBlank(txn.getPlanCode())) {
+                    log.warn("payOS orderCode={} marked PLAN but cannot resolve user/plan",
+                            txn.getOrderCode());
+                    return;
+                }
+                user.setInterviewPlan(InterviewPlan.valueOf(txn.getPlanCode()));
+                userRepository.save(user);
+            }
+            default -> {
+                User user = userRepository.findById(txn.getUserId()).orElse(null);
+                if (user != null) {
+                    // Giao dịch nạp ví tạo trước khi bỏ tính năng: vẫn cộng ví để không mất tiền.
+                    walletService.creditAvailable(user, txn.getAmount(), "PAYOS_TOPUP", "PAYOS",
+                            txn.getId(), "PAYOS-" + txn.getOrderCode(),
+                            "Nap tien qua payOS " + txn.getOrderCode());
+                }
+            }
         }
+    }
+
+    private record RecoveryTarget(PayosPurpose purpose, Long userId, Long referenceId,
+                                  String planCode, String billingCycle, Long expectedAmount) {
     }
 
     /** Khoá row rồi xác nhận, tránh webhook và return/status cộng tiền hai lần. */
