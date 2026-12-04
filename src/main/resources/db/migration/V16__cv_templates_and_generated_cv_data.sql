@@ -1,4 +1,4 @@
--- V15: CV templates (admin-managed) + structured builder data on generated CVs.
+-- V16: CV templates (admin-managed) + structured builder data on generated CVs.
 -- Idempotent: safe on both a fresh schema and an existing DB that already has generated_cvs.
 
 CREATE TABLE IF NOT EXISTS `cv_templates` (
