@@ -47,15 +47,6 @@ public class OrderController {
         return ResponseEntity.ok(ApiResponse.success(orderService.getOrder(currentUser, id)));
     }
 
-    /** POST /api/v1/orders/{id}/pay — thanh toán (giả lập cổng thanh toán) */
-    @PostMapping("/{id}/pay")
-    @PreAuthorize("hasAnyRole('INTERVIEWER', 'ADMIN', 'STAFF')")
-    public ResponseEntity<ApiResponse<OrderResponse>> pay(@PathVariable Long id) {
-        User buyer = SecurityUtils.getCurrentUser(userRepository);
-        return ResponseEntity.ok(ApiResponse.success("Thanh toán thành công — email xác nhận đã được gửi",
-                orderService.pay(buyer, id)));
-    }
-
     /** POST /api/v1/orders/{id}/cancel — hủy đơn chờ thanh toán */
     @PostMapping("/{id}/cancel")
     @PreAuthorize("hasAnyRole('INTERVIEWER', 'ADMIN', 'STAFF')")

@@ -124,6 +124,7 @@ public class AuthController {
                 .phone(user.getPhone())
                 .role(user.getRole().name())
                 .twoFactorEnabled(user.isTotpEnabled())
+                .interviewPlan(user.getInterviewPlan())
                 .build();
     }
 

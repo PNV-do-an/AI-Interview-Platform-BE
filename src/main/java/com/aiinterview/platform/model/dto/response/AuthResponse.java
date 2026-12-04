@@ -1,5 +1,6 @@
 package com.aiinterview.platform.model.dto.response;
 
+import com.aiinterview.platform.model.enums.InterviewPlan;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -31,5 +32,7 @@ public class AuthResponse {
         private String phone;
         private String role;
         private boolean twoFactorEnabled;
+        /** Gói phỏng vấn hiện tại (FREE/NORMAL/ADVANCED) lưu ở User.interviewPlan. */
+        private InterviewPlan interviewPlan;
     }
 }

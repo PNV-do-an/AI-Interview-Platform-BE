@@ -10,7 +10,11 @@ public interface OrderService {
 
     OrderResponse createOrder(User buyer, OrderRequest request);
 
-    OrderResponse pay(User buyer, Long orderId);
+    /**
+     * Danh dau don hang da thanh toan sau khi cong thanh toan xac nhan (payOS webhook/return).
+     * Idempotent: goi lai tren don da PAID khong gui mail/ghi de.
+     */
+    OrderResponse markPaidFromGateway(Long orderId);
 
     OrderResponse cancel(User buyer, Long orderId);
 

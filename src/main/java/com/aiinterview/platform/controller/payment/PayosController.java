@@ -1,5 +1,6 @@
 package com.aiinterview.platform.controller.payment;
 
+import com.aiinterview.platform.common.exception.BadRequestException;
 import com.aiinterview.platform.common.response.ApiResponse;
 import com.aiinterview.platform.model.dto.request.PayosCreateRequest;
 import com.aiinterview.platform.model.dto.request.PayosWebhookRequest;
@@ -32,13 +33,17 @@ public class PayosController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<PayosCreateResponse>> create(@Valid @RequestBody PayosCreateRequest req) {
         User user = SecurityUtils.getCurrentUser(userRepository);
-        return ResponseEntity.ok(ApiResponse.success(
-                payosService.createPayment(user, req.getAmount(), req.getDescription())));
+        PayosCreateResponse response = switch (req.getPurpose()) {
+            case ORDER -> payosService.createForOrder(user, req.getOrderId());
+            case PLAN -> payosService.createForPlan(user, req.getPlan(), req.getBillingCycle());
+            default -> throw new BadRequestException("Mục đích thanh toán không được hỗ trợ");
+        };
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     /**
      * FE gọi sau khi payOS redirect (hoặc khi người dùng bấm kiểm tra lại) để backend
-     * đối soát với payOS. Nếu đã thanh toán, ví được cộng ngay cả khi webhook bị lỡ.
+     * đối soát với payOS. Nếu đã thanh toán, đơn/gói được hoàn tất ngay cả khi webhook bị lỡ.
      */
     @GetMapping("/status")
     @PreAuthorize("isAuthenticated()")
