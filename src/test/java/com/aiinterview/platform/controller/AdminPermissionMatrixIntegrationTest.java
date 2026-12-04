@@ -126,15 +126,15 @@ class AdminPermissionMatrixIntegrationTest {
         assertEquals(4, matrix.path("roles").size());
     }
 
-    // ==================== AC-4: đủ 4 role × 9 module × 5 action, không null ============
+    // ==================== AC-4: đủ 4 role × 10 module × 5 action, không null ===========
 
     @Test
     @WithMockUser(username = "admin@example.com", roles = "ADMIN")
-    @DisplayName("AC-4: the matrix is a complete 9 × 5 × 4 grid with no null cell")
+    @DisplayName("AC-4: the matrix is a complete 10 × 5 × 4 grid with no null cell")
     void testMatrix_IsComplete() throws Exception {
         JsonNode matrix = getMatrix();
 
-        assertEquals(9, matrix.path("modules").size());
+        assertEquals(10, matrix.path("modules").size());
         int cells = 0;
         List<String> gaps = new ArrayList<>();
         for (JsonNode module : matrix.path("modules")) {

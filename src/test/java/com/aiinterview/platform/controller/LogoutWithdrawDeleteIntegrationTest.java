@@ -110,8 +110,10 @@ class LogoutWithdrawDeleteIntegrationTest {
         sessionRepository.deleteAll();
         moderationRepository.deleteAll();
         jobRepository.deleteAll();
-        userRepository.deleteAll();
+        // user_session / login_attempts tham chiếu users(id) nên phải xoá trước.
+        jdbcTemplate.update("delete from user_session");
         jdbcTemplate.update("delete from login_attempts");
+        userRepository.deleteAll();
 
         candidate = save(CANDIDATE_EMAIL, "Candidate One", Role.ROLE_USER);
         employer = save("employer@example.com", "Employer One", Role.ROLE_INTERVIEWER);

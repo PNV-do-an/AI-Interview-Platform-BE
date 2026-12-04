@@ -88,9 +88,10 @@ class UserSessionAndAvatarIntegrationTest {
     @BeforeEach
     void setUp() {
         auditLogRepository.deleteAll();
-        userRepository.deleteAll();
+        // user_session / login_attempts tham chiếu users(id) nên phải xoá trước.
         jdbcTemplate.update("delete from user_session");
         jdbcTemplate.update("delete from login_attempts");
+        userRepository.deleteAll();
 
         member = userRepository.save(User.builder()
                 .email("member@example.com").password(passwordEncoder.encode("password123"))
