@@ -91,6 +91,11 @@ class AiCreditMaintenanceJobTest {
                             .filter(tx -> entryType.equals(tx.getEntryType()) && requestId.equals(tx.getRequestId()))
                             .findFirst();
                 });
+        when(txRepository.findReservationForUpdate(anyString())).thenAnswer(inv -> {
+            String requestId = inv.getArgument(0);
+            return ledger.stream().filter(tx -> CreditLedgerService.ENTRY_RESERVE.equals(tx.getEntryType())
+                            && requestId.equals(tx.getRequestId())).findFirst();
+        });
         // Giả lập truy vấn job: RESERVED và expires_at < now
         when(txRepository.findByStatusAndExpiresAtBefore(eq(CreditLedgerService.STATUS_RESERVED),
                 any(LocalDateTime.class))).thenAnswer(inv -> {

@@ -3,6 +3,7 @@ package com.aiinterview.platform.service.ai.credit;
 import com.aiinterview.platform.common.exception.AiPriceNotConfiguredException;
 import com.aiinterview.platform.config.AiCreditProperties;
 import com.aiinterview.platform.model.entity.AiPrice;
+import com.aiinterview.platform.model.entity.AiFeatureConfig;
 import com.aiinterview.platform.model.repository.AiPriceRepository;
 import com.aiinterview.platform.service.ai.credit.model.AiResolvedPrice;
 import com.aiinterview.platform.service.ai.credit.model.AiUsage;
@@ -140,7 +141,7 @@ class AiPricingServiceTest {
                         .priceMicroPerUnit(1_500_000L).effectiveFrom(NOW).build()));
 
         // Act
-        AiResolvedPrice price = service.resolvePriceAt("EXPORT_REPORT", PROVIDER, MODEL, NOW);
+        AiResolvedPrice price = service.resolvePriceAt("EXPORT_REPORT", "internal", "EXPORT_REPORT", NOW);
 
         // Assert
         assertThat(price.isFixedRequest()).isTrue();
@@ -155,6 +156,59 @@ class AiPricingServiceTest {
         // Act + Assert
         assertThatThrownBy(() -> service.resolvePriceAt(FEATURE, PROVIDER, MODEL, NOW))
                 .isInstanceOf(AiPriceNotConfiguredException.class);
+    }
+
+    @Test
+    void fixedAiUsesConfiguredKeyWithoutProviderRates() {
+        AiFeatureConfig config = AiFeatureConfig.builder().featureCode(FEATURE).provider(PROVIDER)
+                .model(MODEL).billingType("FIXED").billingMode("SHADOW").priceKey("fixed-key").build();
+        when(priceRepository.findFirstByProviderAndModelAndUnitAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
+                eq("internal"), eq("fixed-key"), eq("FIXED_REQUEST"), any(Instant.class)))
+                .thenReturn(Optional.of(AiPrice.builder().id(99L).priceMicroPerUnit(500L).effectiveFrom(NOW).build()));
+        AiResolvedPrice price = service.resolvePriceAt(config, NOW);
+        assertThat(price.isFixedRequest()).isTrue();
+        assertThat(service.computeBilledMicro(price, usage(10, 20))).isEqualTo(500);
+        assertThat(service.computeProviderCostMicro(price, List.of(usage(10, 20), usage(1, 2)))).isZero();
+        config.setBillingType("METERED");
+        when(priceRepository.findFirstByProviderAndModelAndUnitAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
+                eq(PROVIDER), eq(MODEL), eq("TEXT_INPUT"), any(Instant.class)))
+                .thenReturn(Optional.of(AiPrice.builder().id(100L).priceMicroPerUnit(2L).effectiveFrom(NOW).build()));
+        when(priceRepository.findFirstByProviderAndModelAndUnitAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
+                eq(PROVIDER), eq(MODEL), eq("TEXT_OUTPUT"), any(Instant.class)))
+                .thenReturn(Optional.of(AiPrice.builder().id(101L).priceMicroPerUnit(3L).effectiveFrom(NOW).build()));
+        assertThat(service.resolvePriceAt(config, NOW).isFixedRequest()).isFalse();
+        config.setBillingType("ENFORCE");
+        assertThatThrownBy(() -> service.resolvePriceAt(config, NOW)).isInstanceOf(AiPriceNotConfiguredException.class);
+    }
+
+    @Test
+    void invalidUsageAndRatesFailClosed() {
+        stubMeteredPrice(2, 3);
+        AiResolvedPrice price = service.resolvePriceAt(FEATURE, PROVIDER, MODEL, NOW);
+        for (AiUsage invalid : List.of(AiUsage.builder().promptTokens(10).build(), usage(-1, 2),
+                AiUsage.builder().promptTokens(1).completionTokens(2).totalTokens(-1).build())) {
+            assertThatThrownBy(() -> service.computeBilledMicro(price, invalid)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> service.computeProviderCostMicro(price, invalid)).isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> service.computeBilledMicro(price, null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.computeProviderCostMicro(price, List.of())).isInstanceOf(IllegalArgumentException.class);
+        service.clearCache();
+        stubMeteredPrice(-1, 3);
+        assertThatThrownBy(() -> service.resolvePriceAt(FEATURE, PROVIDER, MODEL, NOW)).isInstanceOf(AiPriceNotConfiguredException.class);
+    }
+
+    @Test
+    void audioUsesDurationAndSnapshotsItsRate() throws Exception {
+        when(priceRepository.findFirstByProviderAndModelAndUnitAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
+                eq(PROVIDER), eq(MODEL), eq("AUDIO_SECOND"), any(Instant.class)))
+                .thenReturn(Optional.of(AiPrice.builder().id(50L).priceMicroPerUnit(3L).effectiveFrom(NOW).build()));
+        AiResolvedPrice price = service.resolveAudioPrice(AiFeatureConfig.builder().featureCode(FEATURE)
+                .provider(PROVIDER).model(MODEL).billingType("METERED").build());
+        assertThat(service.computeAudioProviderCostMicro(price, 1.5)).isEqualTo(5);
+        assertThat(service.estimateAudioReserveMicro(price, 1.5)).isEqualTo(5);
+        assertThat(objectMapper.readTree(service.snapshot(price)).get("audioPriceId").asLong()).isEqualTo(50);
+        assertThatThrownBy(() -> service.computeAudioBilledMicro(price, -1)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.computeAudioBilledMicro(price, Double.NaN)).isInstanceOf(IllegalArgumentException.class);
     }
 
     private void stubMeteredPrice(long inputRate, long outputRate) {

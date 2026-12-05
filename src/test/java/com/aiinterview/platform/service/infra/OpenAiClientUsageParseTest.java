@@ -17,6 +17,46 @@ class OpenAiClientUsageParseTest {
 
     private OpenAiClient client;
 
+    @Test
+    void malformedUsageFailsClosedWithoutCoercion() {
+        for (String usage : java.util.List.of("{}", "{\"prompt_tokens\":1}",
+                "{\"prompt_tokens\":-1,\"completion_tokens\":2}",
+                "{\"prompt_tokens\":\"1\",\"completion_tokens\":2}",
+                "{\"prompt_tokens\":1.5,\"completion_tokens\":2}",
+                "{\"prompt_tokens\":2147483648,\"completion_tokens\":2}",
+                "{\"prompt_tokens\":1,\"completion_tokens\":2,\"total_tokens\":-1}")) {
+            assertThat(client.parseOpenAiResponse("{\"usage\":" + usage + "}", "model").getUsage()).isNull();
+        }
+        assertThat(client.parseGeminiResponse("{\"usageMetadata\":{\"promptTokenCount\":1}}", "model").getUsage()).isNull();
+    }
+
+    @Test
+    void finishReasonsAreNormalizedAndRejectedByValidator() {
+        var validator = new com.aiinterview.platform.service.ai.credit.AiResponseValidator(new ObjectMapper());
+        for (String reason : java.util.List.of("MAX_TOKENS", "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII")) {
+            AiResponse response = client.parseGeminiResponse("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"{}\"}]},\"finishReason\":\"" + reason + "\"}]}", "model");
+            assertThat(response.getFinishReason()).isEqualTo(reason.equals("MAX_TOKENS") ? "length" : "CONTENT_BLOCKED");
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> validator.requireJsonObject(response))
+                    .isInstanceOf(com.aiinterview.platform.common.exception.AiInvalidOutputException.class);
+        }
+        assertThat(client.parseOpenAiResponse("{\"choices\":[{\"finish_reason\":\"content_filter\"}]}", "model")
+                .getFinishReason()).isEqualTo("CONTENT_BLOCKED");
+    }
+
+    @Test
+    void requestProviderOverridesGlobalProvider() {
+        var rest = (org.springframework.web.client.RestTemplate) org.springframework.test.util.ReflectionTestUtils.getField(client, "restTemplate");
+        var server = org.springframework.test.web.client.MockRestServiceServer.bindTo(rest).build();
+        server.expect(org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo(
+                        "https://api.openai.com/v1/models/test-model:generateContent"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.header("x-goog-api-key", "test-key"))
+                .andRespond(org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess(
+                        "{\"candidates\":[{\"finishReason\":\"STOP\"}]}", org.springframework.http.MediaType.APPLICATION_JSON));
+        assertThat(client.complete(com.aiinterview.platform.service.ai.credit.model.AiCompletionRequest.builder()
+                .provider("gemini").model("test-model").userPrompt("hello").build()).getProvider()).isEqualTo("gemini");
+        server.verify();
+    }
+
     @BeforeEach
     void setUp() {
         AIConfig config = new AIConfig();
@@ -91,7 +131,7 @@ class OpenAiClientUsageParseTest {
         assertThat(response.getProvider()).isEqualTo("gemini");
         assertThat(response.getModel()).isEqualTo("gemini-1.5-flash");
         assertThat(response.getContent()).isEqualTo("xin chào");
-        assertThat(response.getFinishReason()).isEqualTo("STOP");
+        assertThat(response.getFinishReason()).isEqualTo("stop");
         assertThat(response.getUsage()).isNotNull();
         assertThat(response.getUsage().getPromptTokens()).isEqualTo(120);
         assertThat(response.getUsage().getCompletionTokens()).isEqualTo(30);

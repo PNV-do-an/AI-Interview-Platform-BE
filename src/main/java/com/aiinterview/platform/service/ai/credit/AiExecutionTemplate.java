@@ -60,7 +60,7 @@ public class AiExecutionTemplate {
     private final AiRateLimiter rateLimiter;
 
     private final Map<String, AiFeatureHandler<?>> handlersByCode;
-    private ObjectMapper objectMapper;
+    private ObjectMapper objectMapper = new ObjectMapper();
 
     public AiExecutionTemplate(AiFeatureConfigService featureConfigService,
                                AiPricingService pricingService,
@@ -119,8 +119,7 @@ public class AiExecutionTemplate {
                                              String requestId, String idempotencyKey,
                                              AiFeatureHandler<T> suppliedHandler,
                                              AiSuccessFinalizer<T> finalizer) {
-        if (idempotencyKey != null && !idempotencyKey.isBlank()
-                && (idempotencyKey.length() < 8 || idempotencyKey.length() > 120)) {
+        if (idempotencyKey != null && idempotencyKey.length() > 120) {
             throw new BadRequestException("Idempotency-Key khong hop le");
         }
         String reqId = isBlank(requestId) ? UUID.randomUUID().toString() : requestId;

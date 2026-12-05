@@ -513,6 +513,11 @@ class AiExecutionTemplateTest {
                             .filter(tx -> entryType.equals(tx.getEntryType()) && requestId.equals(tx.getRequestId()))
                             .findFirst();
                 });
+        when(txRepository.findReservationForUpdate(anyString())).thenAnswer(inv -> {
+            String requestId = inv.getArgument(0);
+            return ledger.stream().filter(tx -> CreditLedgerService.ENTRY_RESERVE.equals(tx.getEntryType())
+                            && requestId.equals(tx.getRequestId())).findFirst();
+        });
         when(txRepository.findFirstByIdempotencyKey(anyString())).thenAnswer(inv -> {
             String key = inv.getArgument(0);
             return ledger.stream().filter(tx -> key.equals(tx.getIdempotencyKey())).findFirst();

@@ -1,6 +1,7 @@
 package com.aiinterview.platform.service.ai.credit;
 
 import com.aiinterview.platform.common.exception.AiCreditInsufficientException;
+import com.aiinterview.platform.common.exception.AiRequestConflictException;
 import com.aiinterview.platform.config.AiCreditProperties;
 import com.aiinterview.platform.model.entity.AiCreditBalance;
 import com.aiinterview.platform.model.entity.AiCreditPeriod;
@@ -89,10 +90,26 @@ class CreditLedgerServiceTest {
                                     && requestId.equals(tx.getRequestId()))
                             .findFirst();
                 });
+        when(txRepository.findReservationForUpdate(anyString())).thenAnswer(inv -> {
+            String requestId = inv.getArgument(0);
+            return ledger.stream().filter(tx -> CreditLedgerService.ENTRY_RESERVE.equals(tx.getEntryType())
+                            && requestId.equals(tx.getRequestId())).findFirst();
+        });
         when(txRepository.findFirstByIdempotencyKey(anyString())).thenAnswer(inv -> {
             String key = inv.getArgument(0);
             return ledger.stream().filter(tx -> key.equals(tx.getIdempotencyKey())).findFirst();
         });
+        when(txRepository.findFirstByUserIdAndIdempotencyKeyAndEntryType(anyLong(), anyString(), anyString()))
+                .thenAnswer(inv -> {
+                    Long userId = inv.getArgument(0);
+                    String key = inv.getArgument(1);
+                    String entryType = inv.getArgument(2);
+                    return ledger.stream().filter(tx -> tx.getUser() != null
+                                    && userId.equals(tx.getUser().getId())
+                                    && key.equals(tx.getIdempotencyKey())
+                                    && entryType.equals(tx.getEntryType()))
+                            .findFirst();
+                });
     }
 
     @Test
@@ -221,10 +238,10 @@ class CreditLedgerServiceTest {
         long balanceAfterFirst = balance.getBalanceMicro();
 
         // Act: client retry với cùng key nhưng requestId mới
-        AiCreditTx second = service.reserve(user, FEATURE, "req-8", "key-1", RESERVE, 120);
+        assertThatThrownBy(() -> service.reserve(user, FEATURE, "req-8", "key-1", RESERVE, 120))
+                .isInstanceOf(AiRequestConflictException.class);
 
         // Assert
-        assertThat(second).isSameAs(first);
         assertThat(balance.getBalanceMicro()).isEqualTo(balanceAfterFirst);
         assertThat(ledger.stream()
                 .filter(tx -> CreditLedgerService.ENTRY_RESERVE.equals(tx.getEntryType()))

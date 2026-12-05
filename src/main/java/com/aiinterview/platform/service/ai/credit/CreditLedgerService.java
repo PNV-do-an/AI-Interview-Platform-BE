@@ -13,8 +13,8 @@ import com.aiinterview.platform.model.repository.AiCreditPeriodRepository;
 import com.aiinterview.platform.model.repository.AiCreditTxRepository;
 import com.aiinterview.platform.service.ai.credit.LegacyAiCreditMigrationService;
 import com.aiinterview.platform.service.ai.credit.model.AiSettleResult;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,7 +37,6 @@ import java.util.Optional;
  * {@code ai_credit_balance} của user.</p>
  */
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class CreditLedgerService {
 
@@ -62,6 +61,7 @@ public class CreditLedgerService {
     private final AiCreditProperties properties;
     private final LegacyAiCreditMigrationService legacyMigrationService;
 
+    @Autowired
     public CreditLedgerService(AiCreditBalanceRepository balanceRepository,
                                 AiCreditPeriodRepository periodRepository,
                                 AiCreditTxRepository txRepository,
