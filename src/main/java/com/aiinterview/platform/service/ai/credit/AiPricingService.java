@@ -3,6 +3,9 @@ package com.aiinterview.platform.service.ai.credit;
 import com.aiinterview.platform.common.exception.AiPriceNotConfiguredException;
 import com.aiinterview.platform.config.AiCreditProperties;
 import com.aiinterview.platform.model.entity.AiPrice;
+import com.aiinterview.platform.model.entity.AiFeatureConfig;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import com.aiinterview.platform.model.repository.AiPriceRepository;
 import com.aiinterview.platform.service.ai.credit.model.AiResolvedPrice;
 import com.aiinterview.platform.service.ai.credit.model.AiUsage;
@@ -12,13 +15,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Resolve bảng giá, ước tính giữ chỗ, tính chi phí provider/billed và snapshot đơn giá.
@@ -47,34 +47,33 @@ public class AiPricingService {
     private final ObjectMapper objectMapper;
     private final AiCreditProperties properties;
 
-    private final ConcurrentHashMap<String, CachedPrice> priceCache = new ConcurrentHashMap<>();
 
+    /** Legacy callers default to metered AI; internal operations use fixed billing. */
     public AiResolvedPrice resolvePrice(String featureCode, String provider, String model) {
         return resolvePriceAt(featureCode, provider, model, Instant.now());
     }
 
-    /**
-     * Biến thể nhận thời điểm để test/đối soát xác định. Cache TTL vẫn theo cấu hình.
-     */
     public AiResolvedPrice resolvePriceAt(String featureCode, String provider, String model, Instant at) {
-        String cacheKey = featureCode + '|' + provider + '|' + model;
-        if (properties.getPriceCacheSeconds() > 0) {
-            CachedPrice cached = priceCache.get(cacheKey);
-            if (cached != null && Duration.between(cached.cachedAt(), Instant.now()).getSeconds()
-                    < properties.getPriceCacheSeconds()) {
-                return cached.price();
-            }
-        }
-        AiResolvedPrice resolved = loadPrice(featureCode, provider, model, at);
-        if (properties.getPriceCacheSeconds() > 0) {
-            priceCache.put(cacheKey, new CachedPrice(resolved, Instant.now()));
-        }
-        return resolved;
+        return resolvePriceAt(AiFeatureConfig.builder().featureCode(featureCode).provider(provider)
+                .model(model).billingType(INTERNAL_PROVIDER.equals(provider) ? "FIXED" : "METERED").build(), at);
+    }
+
+    public AiResolvedPrice resolvePrice(AiFeatureConfig config) {
+        return resolvePriceAt(config, Instant.now());
+    }
+
+    public AiResolvedPrice resolvePriceAt(AiFeatureConfig config, Instant at) {
+        return loadPrice(config, at, false);
+    }
+
+    /** Preparation for duration-metered audio; no endpoint migration. */
+    public AiResolvedPrice resolveAudioPrice(AiFeatureConfig config) {
+        return loadPrice(config, Instant.now(), true);
     }
 
     /** Xoá cache giá (dùng cho test và cho admin invalidate ở mốc sau). */
     public void clearCache() {
-        priceCache.clear();
+        // Compatibility hook: prices are resolved at the requested effective instant.
     }
 
     /**
@@ -87,7 +86,7 @@ public class AiPricingService {
     public long estimateReserveMicro(AiResolvedPrice price, String systemPrompt, String userPrompt,
                                      int maxOutputTokens) {
         if (price.isFixedRequest()) {
-            return Math.max(0L, price.getFixedMicro());
+            return fixedCost(price);
         }
         long estimatedInputTokens = estimateInputTokens(systemPrompt, userPrompt);
         long safetyAdjustedInputTokens = (long) Math.ceil(estimatedInputTokens * (1 + RESERVE_SAFETY_RATIO));
@@ -112,25 +111,22 @@ public class AiPricingService {
      * Chi phí provider thật của mọi attempt: cộng token trước, ceil một lần.
      */
     public long computeProviderCostMicro(AiResolvedPrice price, List<AiUsage> usages) {
-        if (price.isFixedRequest()) {
+        if (INTERNAL_PROVIDER.equals(price.getProvider())) {
             return 0L;
         }
-        long inputTokens = 0L;
-        long outputTokens = 0L;
-        if (usages != null) {
-            for (AiUsage usage : usages) {
-                if (usage == null) {
-                    continue;
-                }
-                inputTokens += nz(usage.getPromptTokens());
-                outputTokens += nz(usage.getCompletionTokens());
-            }
+        if (usages == null || usages.isEmpty()) {
+            throw new IllegalArgumentException("Provider usage is required");
         }
-        return ceilMicro((double) inputTokens * price.getInputRateMicroPerToken()
-                + (double) outputTokens * price.getOutputRateMicroPerToken());
+        long cost = 0;
+        for (AiUsage usage : usages) {
+            requireValidUsage(usage);
+            cost = Math.addExact(cost, tokenCost(price, usage));
+        }
+        return cost;
     }
 
     public long computeProviderCostMicro(AiResolvedPrice price, AiUsage usage) {
+        if (price.isFixedRequest()) return 0L;
         return computeProviderCostMicro(price, usage == null ? List.of() : List.of(usage));
     }
 
@@ -138,14 +134,52 @@ public class AiPricingService {
      * Tiền thực thu user: chỉ tính usage của attempt thắng.
      */
     public long computeBilledMicro(AiResolvedPrice price, AiUsage winningUsage) {
-        if (price.isFixedRequest()) {
-            return Math.max(0L, price.getFixedMicro());
+        if (price.isFixedRequest()) return fixedCost(price);
+        if (!INTERNAL_PROVIDER.equals(price.getProvider())) {
+            requireValidUsage(winningUsage);
         }
-        if (winningUsage == null) {
-            return 0L;
+        return tokenCost(price, winningUsage);
+    }
+
+    public static void requireValidUsage(AiUsage usage) {
+        if (usage == null || usage.getPromptTokens() == null || usage.getCompletionTokens() == null
+                || usage.getPromptTokens() < 0 || usage.getCompletionTokens() < 0
+                || (usage.getTotalTokens() != null && usage.getTotalTokens() < 0)) {
+            throw new IllegalArgumentException("Missing, partial or negative provider usage");
         }
-        return ceilMicro((double) nz(winningUsage.getPromptTokens()) * price.getInputRateMicroPerToken()
-                + (double) nz(winningUsage.getCompletionTokens()) * price.getOutputRateMicroPerToken());
+    }
+
+    private long tokenCost(AiResolvedPrice price, AiUsage usage) {
+        if (!"TEXT".equals(price.getUsageUnit()) || price.getInputRateMicroPerToken() < 0
+                || price.getOutputRateMicroPerToken() < 0) {
+            throw new IllegalArgumentException("Invalid text price");
+        }
+        return Math.addExact(Math.multiplyExact((long) usage.getPromptTokens(), price.getInputRateMicroPerToken()),
+                Math.multiplyExact((long) usage.getCompletionTokens(), price.getOutputRateMicroPerToken()));
+    }
+
+    public long computeAudioProviderCostMicro(AiResolvedPrice price, double durationSeconds) {
+        if (!UNIT_AUDIO_SECOND.equals(price.getUsageUnit()) || price.getAudioPriceId() == null
+                || price.getAudioRateMicroPerSecond() < 0 || !Double.isFinite(durationSeconds)
+                || durationSeconds < 0) {
+            throw new IllegalArgumentException("Audio price and nonnegative duration are required");
+        }
+        return BigDecimal.valueOf(durationSeconds).multiply(BigDecimal.valueOf(price.getAudioRateMicroPerSecond()))
+                .setScale(0, RoundingMode.CEILING).longValueExact();
+    }
+
+    public long computeAudioBilledMicro(AiResolvedPrice price, double durationSeconds) {
+        long providerCost = computeAudioProviderCostMicro(price, durationSeconds);
+        return price.isFixedRequest() ? fixedCost(price) : providerCost;
+    }
+
+    public long estimateAudioReserveMicro(AiResolvedPrice price, double durationSeconds) {
+        return computeAudioBilledMicro(price, durationSeconds);
+    }
+
+    private long fixedCost(AiResolvedPrice price) {
+        if (price.getFixedMicro() < 0) throw new IllegalArgumentException("Negative fixed price");
+        return price.getFixedMicro();
     }
 
     /**
@@ -162,6 +196,7 @@ public class AiPricingService {
         if (price.isFixedRequest()) {
             return price.getFixedPriceId() == null ? null : "FIXED:" + price.getFixedPriceId();
         }
+        if (UNIT_AUDIO_SECOND.equals(price.getUsageUnit())) return "AUDIO:" + price.getAudioPriceId();
         if (price.getInputPriceId() == null && price.getOutputPriceId() == null) {
             return null;
         }
@@ -179,6 +214,9 @@ public class AiPricingService {
         map.put("model", price.getModel());
         map.put("billingType", price.getBillingType());
         map.put("priceId", price.isFixedRequest() ? price.getFixedPriceId() : price.getInputPriceId());
+        map.put("usageUnit", price.getUsageUnit());
+        map.put("audioPriceId", price.getAudioPriceId());
+        map.put("audioEffectiveFrom", toIso(price.getAudioEffectiveFrom()));
         map.put("fixedPriceId", price.getFixedPriceId());
         map.put("inputPriceId", price.getInputPriceId());
         map.put("outputPriceId", price.getOutputPriceId());
@@ -197,67 +235,60 @@ public class AiPricingService {
         }
     }
 
-    private AiResolvedPrice loadPrice(String featureCode, String provider, String model, Instant at) {
-        Optional<AiPrice> input = priceRepository
-                .findFirstByProviderAndModelAndUnitAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
-                        provider, model, UNIT_TEXT_INPUT, at);
-        Optional<AiPrice> output = priceRepository
-                .findFirstByProviderAndModelAndUnitAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
-                        provider, model, UNIT_TEXT_OUTPUT, at);
-        Optional<AiPrice> audio = priceRepository
-                .findFirstByProviderAndModelAndUnitAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
-                        provider, model, UNIT_AUDIO_SECOND, at);
-
-        // Ưu tiên METERED khi có đủ giá input/output; FIXED_REQUEST là fallback cho
-        // feature không gọi AI hoặc chưa cấu hình giá token.
-        if (input.isPresent() && output.isPresent()) {
-            AiPrice in = input.get();
-            AiPrice out = output.get();
-            return AiResolvedPrice.builder()
-                    .featureCode(featureCode)
-                    .provider(provider)
-                    .model(model)
-                    .billingType(AiResolvedPrice.BILLING_METERED)
-                    .inputPriceId(in.getId())
-                    .outputPriceId(out.getId())
-                    .inputRateMicroPerToken(nz(in.getPriceMicroPerUnit()))
-                    .outputRateMicroPerToken(nz(out.getPriceMicroPerUnit()))
-                    .audioRateMicroPerSecond(audio.map(a -> nz(a.getPriceMicroPerUnit())).orElse(0L))
-                    .inputEffectiveFrom(in.getEffectiveFrom())
-                    .outputEffectiveFrom(out.getEffectiveFrom())
-                    .build();
+    private AiResolvedPrice loadPrice(AiFeatureConfig config, Instant at, boolean audio) {
+        if (config == null || at == null
+                || (!AiResolvedPrice.BILLING_FIXED.equals(config.getBillingType())
+                && !AiResolvedPrice.BILLING_METERED.equals(config.getBillingType()))) {
+            throw new AiPriceNotConfiguredException("Explicit FIXED or METERED billingType is required");
         }
-
-        Optional<AiPrice> fixed = priceRepository
-                .findFirstByProviderAndModelAndUnitAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
-                        INTERNAL_PROVIDER, featureCode, UNIT_FIXED_REQUEST, at);
-        if (fixed.isPresent()) {
-            AiPrice row = fixed.get();
-            return AiResolvedPrice.builder()
-                    .featureCode(featureCode)
-                    .provider(provider)
-                    .model(model)
-                    .billingType(AiResolvedPrice.BILLING_FIXED)
-                    .fixedMicro(nz(row.getPriceMicroPerUnit()))
-                    .fixedPriceId(row.getId())
-                    .fixedEffectiveFrom(row.getEffectiveFrom())
-                    .build();
+        String provider = config.getProvider();
+        String model = config.getModel();
+        if (provider == null || provider.isBlank() || model == null || model.isBlank()) {
+            throw new AiPriceNotConfiguredException("Provider and model are required");
         }
-        throw new AiPriceNotConfiguredException(
-                "Chưa cấu hình giá cho feature=" + featureCode
-                        + " provider=" + provider + " model=" + model);
+        var result = AiResolvedPrice.builder().featureCode(config.getFeatureCode()).provider(provider)
+                .model(model).billingType(config.getBillingType()).usageUnit(audio ? UNIT_AUDIO_SECOND : "TEXT");
+        if (AiResolvedPrice.BILLING_FIXED.equals(config.getBillingType())) {
+            String key = config.getPriceKey() == null || config.getPriceKey().isBlank()
+                    ? config.getFeatureCode() : config.getPriceKey();
+            AiPrice fixed = requiredPrice(INTERNAL_PROVIDER, key, UNIT_FIXED_REQUEST, at);
+            result.fixedMicro(fixed.getPriceMicroPerUnit()).fixedPriceId(fixed.getId())
+                    .fixedEffectiveFrom(fixed.getEffectiveFrom());
+        }
+        if (!INTERNAL_PROVIDER.equals(provider)
+                && AiResolvedPrice.BILLING_METERED.equals(config.getBillingType())) {
+            if (audio) {
+                AiPrice rate = requiredPrice(provider, model, UNIT_AUDIO_SECOND, at);
+                result.audioRateMicroPerSecond(rate.getPriceMicroPerUnit()).audioPriceId(rate.getId())
+                        .audioEffectiveFrom(rate.getEffectiveFrom());
+            } else {
+                AiPrice input = requiredPrice(provider, model, UNIT_TEXT_INPUT, at);
+                AiPrice output = requiredPrice(provider, model, UNIT_TEXT_OUTPUT, at);
+                result.inputPriceId(input.getId()).outputPriceId(output.getId())
+                        .inputRateMicroPerToken(input.getPriceMicroPerUnit())
+                        .outputRateMicroPerToken(output.getPriceMicroPerUnit())
+                        .inputEffectiveFrom(input.getEffectiveFrom()).outputEffectiveFrom(output.getEffectiveFrom());
+            }
+        } else if (AiResolvedPrice.BILLING_METERED.equals(config.getBillingType())) {
+            throw new AiPriceNotConfiguredException("Internal operations require fixed pricing");
+        }
+        return result.build();
+    }
+
+    private AiPrice requiredPrice(String provider, String model, String unit, Instant at) {
+        AiPrice row = priceRepository
+                .findFirstByProviderAndModelAndUnitAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
+                        provider, model, unit, at)
+                .orElseThrow(() -> new AiPriceNotConfiguredException(
+                        "Missing price: " + provider + "/" + model + "/" + unit));
+        if (row.getPriceMicroPerUnit() == null || row.getPriceMicroPerUnit() < 0) {
+            throw new AiPriceNotConfiguredException("Invalid price: " + provider + "/" + model + "/" + unit);
+        }
+        return row;
     }
 
     private static long utf8Length(String value) {
         return value == null ? 0L : value.getBytes(StandardCharsets.UTF_8).length;
-    }
-
-    private static long nz(Integer value) {
-        return value == null ? 0L : value;
-    }
-
-    private static long nz(Long value) {
-        return value == null ? 0L : value;
     }
 
     private static long ceilMicro(double value) {
@@ -268,6 +299,4 @@ public class AiPricingService {
         return instant == null ? null : instant.toString();
     }
 
-    private record CachedPrice(AiResolvedPrice price, Instant cachedAt) {
-    }
 }

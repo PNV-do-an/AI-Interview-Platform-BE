@@ -18,6 +18,9 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class AiCompletionRequest {
 
+    /** Server-selected provider; null preserves legacy global configuration. */
+    private String provider;
+
     /** Prompt hệ thống (luật/schema), có thể null với các call site cũ. */
     private String systemPrompt;
 
@@ -35,4 +38,8 @@ public class AiCompletionRequest {
 
     /** Ví dụ {@code json_object}; null = provider mặc định. */
     private String responseFormat;
+
+    private byte[] audioData;
+
+    private String audioFilename;
 }

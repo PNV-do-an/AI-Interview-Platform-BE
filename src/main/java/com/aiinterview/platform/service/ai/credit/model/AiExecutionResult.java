@@ -50,4 +50,7 @@ public class AiExecutionResult<T> {
 
     /** Billing mode hiệu lực: {@code ENFORCE} hoặc {@code SHADOW}. */
     private String mode;
+
+    private boolean idempotentReplay;
+    private boolean settlementPending;
 }

@@ -2,6 +2,7 @@ package com.aiinterview.platform.service.infra;
 
 import com.aiinterview.platform.common.exception.AIServiceException;
 import com.aiinterview.platform.config.AIConfig;
+import com.aiinterview.platform.service.ai.credit.AiResponseValidator;
 import com.aiinterview.platform.service.ai.credit.model.AiCompletionRequest;
 import com.aiinterview.platform.service.ai.credit.model.AiResponse;
 import com.aiinterview.platform.service.ai.credit.model.AiUsage;
@@ -55,9 +56,16 @@ public class OpenAiClient {
         if (req == null || req.getUserPrompt() == null) {
             throw new AIServiceException("Prompt rỗng, không thể gọi AI");
         }
+        if (req.getAudioData() != null) {
+            return completeAudio(req.getAudioData(), req.getAudioFilename());
+        }
         String model = req.getModel() != null && !req.getModel().isBlank()
                 ? req.getModel() : aiConfig.getModel();
-        boolean gemini = isGemini();
+        String provider = req.getProvider() == null ? aiConfig.getProvider() : req.getProvider();
+        if (!"openai".equalsIgnoreCase(provider) && !"gemini".equalsIgnoreCase(provider)) {
+            throw new AIServiceException("Unsupported AI provider: " + provider);
+        }
+        boolean gemini = "gemini".equalsIgnoreCase(provider);
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
@@ -82,6 +90,12 @@ public class OpenAiClient {
             throw new AIServiceException(
                     (gemini ? "Lỗi khi gọi Gemini: " : "Lỗi khi gọi OpenAI: ") + e.getMessage(), e);
         }
+    }
+
+    private AiResponse completeAudio(byte[] audioData, String filename) {
+        String text = transcribeAudio(audioData, filename);
+        return AiResponse.builder().content(text).provider(aiConfig.getProvider())
+                .model(aiConfig.getWhisperModel()).usage(null).build();
     }
 
     private Map<String, Object> buildOpenAiBody(AiCompletionRequest req, String model) {
@@ -146,7 +160,7 @@ public class OpenAiClient {
             return AiResponse.builder()
                     .content(content)
                     .usage(parseOpenAiUsage(root.get("usage")))
-                    .finishReason(choice.path("finish_reason").asText(null))
+                    .finishReason(AiResponseValidator.normalizeFinishReason(choice.path("finish_reason").asText(null)))
                     .model(root.path("model").asText(fallbackModel))
                     .provider("openai")
                     .build();
@@ -187,7 +201,7 @@ public class OpenAiClient {
                     .usage(usage)
                     .finishReason(blockReason != null
                             ? "CONTENT_BLOCKED"
-                            : candidate.path("finishReason").asText(null))
+                            : AiResponseValidator.normalizeFinishReason(candidate.path("finishReason").asText(null)))
                     .model(root.path("modelVersion").asText(fallbackModel))
                     .provider("gemini")
                     .build();
@@ -198,31 +212,32 @@ public class OpenAiClient {
         }
     }
 
-    private AiUsage parseOpenAiUsage(JsonNode usageNode) {
-        if (usageNode == null || usageNode.isNull() || usageNode.isMissingNode()) {
-            return null;
-        }
-        Integer prompt = usageNode.hasNonNull("prompt_tokens") ? usageNode.get("prompt_tokens").asInt() : null;
-        Integer completion = usageNode.hasNonNull("completion_tokens")
-                ? usageNode.get("completion_tokens").asInt() : null;
-        Integer total = usageNode.hasNonNull("total_tokens")
-                ? usageNode.get("total_tokens").asInt()
-                : (prompt != null && completion != null ? prompt + completion : null);
-        return AiUsage.builder().promptTokens(prompt).completionTokens(completion).totalTokens(total).build();
+    private AiUsage parseOpenAiUsage(JsonNode node) {
+        return parseUsage(node, "prompt_tokens", "completion_tokens", "total_tokens");
     }
 
-    private AiUsage parseGeminiUsage(JsonNode usageNode) {
-        if (usageNode == null || usageNode.isNull() || usageNode.isMissingNode()) {
-            return null;
+    private AiUsage parseGeminiUsage(JsonNode node) {
+        return parseUsage(node, "promptTokenCount", "candidatesTokenCount", "totalTokenCount");
+    }
+
+    private AiUsage parseUsage(JsonNode node, String inputKey, String outputKey, String totalKey) {
+        if (node == null || !node.isObject()) return null;
+        Integer input = nonnegativeInt(node.get(inputKey));
+        Integer output = nonnegativeInt(node.get(outputKey));
+        if (input == null || output == null) return null;
+        Integer total = nonnegativeInt(node.get(totalKey));
+        if (node.has(totalKey) && total == null) return null;
+        if (total == null) {
+            long sum = (long) input + output;
+            if (sum > Integer.MAX_VALUE) return null;
+            total = (int) sum;
         }
-        Integer prompt = usageNode.hasNonNull("promptTokenCount")
-                ? usageNode.get("promptTokenCount").asInt() : null;
-        Integer completion = usageNode.hasNonNull("candidatesTokenCount")
-                ? usageNode.get("candidatesTokenCount").asInt() : null;
-        Integer total = usageNode.hasNonNull("totalTokenCount")
-                ? usageNode.get("totalTokenCount").asInt()
-                : (prompt != null && completion != null ? prompt + completion : null);
-        return AiUsage.builder().promptTokens(prompt).completionTokens(completion).totalTokens(total).build();
+        return AiUsage.builder().promptTokens(input).completionTokens(output).totalTokens(total).build();
+    }
+
+    private Integer nonnegativeInt(JsonNode node) {
+        return node != null && node.isIntegralNumber() && node.canConvertToInt() && node.intValue() >= 0
+                ? node.intValue() : null;
     }
 
     /**

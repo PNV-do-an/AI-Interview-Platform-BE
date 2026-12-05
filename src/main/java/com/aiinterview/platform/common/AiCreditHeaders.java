@@ -42,7 +42,9 @@ public final class AiCreditHeaders {
         if (response == null || result == null) {
             return;
         }
-        response.setHeader(HEADER_CHARGED, Long.toString(result.getBilledMicro()));
+        if (result.isIdempotentReplay()) response.setHeader("X-Idempotent-Replay", "true");
+        if (result.isSettlementPending()) response.setHeader("X-AI-Settlement-Pending", "true");
+        else response.setHeader(HEADER_CHARGED, Long.toString(result.getBilledMicro()));
         response.setHeader(HEADER_RESERVED, Long.toString(result.getReservedMicro()));
         if (result.getBalanceAfterMicro() >= 0) {
             response.setHeader(HEADER_BALANCE, Long.toString(result.getBalanceAfterMicro()));
@@ -70,7 +72,7 @@ public final class AiCreditHeaders {
             return null;
         }
         String key = request.getHeader(HEADER_IDEMPOTENCY_KEY);
-        return key == null || key.isBlank() ? null : key.trim();
+        return key;
     }
 
     private static HttpServletRequest currentRequest() {

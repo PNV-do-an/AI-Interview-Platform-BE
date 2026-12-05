@@ -43,6 +43,14 @@ public class AiResolvedPrice {
 
     private Long outputPriceId;
 
+    private Long audioPriceId;
+
+    private Instant audioEffectiveFrom;
+
+    /** Provider usage unit, independent of the user billing strategy. */
+    @Builder.Default
+    private String usageUnit = "TEXT";
+
     private long inputRateMicroPerToken;
 
     private long outputRateMicroPerToken;

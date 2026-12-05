@@ -1,8 +1,10 @@
 package com.aiinterview.platform.service.ai.credit;
 
 import com.aiinterview.platform.common.exception.AiFeatureDisabledException;
+import com.aiinterview.platform.common.exception.AiInputTooLargeException;
 import com.aiinterview.platform.common.exception.AiInvalidOutputException;
 import com.aiinterview.platform.common.exception.AiUpstreamException;
+import com.aiinterview.platform.common.exception.BadRequestException;
 import com.aiinterview.platform.model.entity.AiFeatureConfig;
 import com.aiinterview.platform.model.entity.AiUsageLog;
 import com.aiinterview.platform.model.entity.User;
@@ -89,6 +91,29 @@ public class AiExecutionTemplate {
      */
     public <T> AiExecutionResult<T> execute(String featureCode, Object input,
                                             String requestId, String idempotencyKey) {
+        return execute(featureCode, input, requestId, idempotencyKey, resolveHandler(featureCode), null);
+    }
+
+    public <T> AiExecutionResult<T> execute(String featureCode, Object input,
+                                             String requestId, String idempotencyKey,
+                                             AiFeatureHandler<T> suppliedHandler) {
+        return execute(featureCode, input, requestId, idempotencyKey, suppliedHandler, null);
+    }
+
+    public <T> AiExecutionResult<T> execute(String featureCode, Object input,
+                                             String requestId, String idempotencyKey,
+                                             AiSuccessFinalizer<T> finalizer) {
+        return execute(featureCode, input, requestId, idempotencyKey, resolveHandler(featureCode), finalizer);
+    }
+
+    private <T> AiExecutionResult<T> execute(String featureCode, Object input,
+                                             String requestId, String idempotencyKey,
+                                             AiFeatureHandler<T> suppliedHandler,
+                                             AiSuccessFinalizer<T> finalizer) {
+        if (idempotencyKey != null && !idempotencyKey.isBlank()
+                && (idempotencyKey.length() < 8 || idempotencyKey.length() > 120)) {
+            throw new BadRequestException("Idempotency-Key khong hop le");
+        }
         String reqId = isBlank(requestId) ? UUID.randomUUID().toString() : requestId;
 
         // 1. Cấu hình server là nguồn duy nhất (INV-8): feature tắt hoặc OFF ⇒ 503.
@@ -101,7 +126,7 @@ public class AiExecutionTemplate {
             throw AiFeatureDisabledException.off(featureCode);
         }
 
-        AiFeatureHandler<T> handler = resolveHandler(featureCode);
+        AiFeatureHandler<T> handler = suppliedHandler;
         User user = currentUserOrNull();
         String userKey = user == null ? "system" : String.valueOf(user.getId());
         log.info("ai.request.start requestId={} userId={} featureCode={} mode={}",
@@ -111,13 +136,19 @@ public class AiExecutionTemplate {
         rateLimiter.acquire(userKey, featureCode);
 
         // 3. Đơn giá chốt tại thời điểm request; thiếu giá ⇒ 503, không gọi AI.
-        AiResolvedPrice price = pricingService.resolvePrice(featureCode, config.getProvider(), config.getModel());
+        AiResolvedPrice price = pricingService.resolvePrice(config);
         String priceSnapshot = pricingService.snapshot(price);
         int maxAttempts = maxAttempts(config);
         int maxOutputTokens = config.getMaxOutputTokens() == null ? 0 : config.getMaxOutputTokens();
 
         // Request của lần thử 1 được dựng sớm để ước tính giữ chỗ đúng prompt thật.
         AiCompletionRequest firstRequest = buildRequest(handler, config, input, null);
+        if (config.getMaxInputTokens() != null && config.getMaxInputTokens() > 0) {
+            long estimated = pricingService.estimateInputTokens(firstRequest.getSystemPrompt(), firstRequest.getUserPrompt());
+            if (estimated > config.getMaxInputTokens()) {
+                throw new AiInputTooLargeException(featureCode, estimated, config.getMaxInputTokens());
+            }
+        }
 
         boolean chargeable = config.isChargeable();
         boolean enforced = AiFeatureConfigService.MODE_ENFORCE.equals(mode);
@@ -173,7 +204,7 @@ public class AiExecutionTemplate {
                 long durationMs = System.currentTimeMillis() - startedAt;
 
                 // Thiếu usage ⇒ không thể tính tiền ⇒ thất bại, KHÔNG retry (AC-METERING-03).
-                if (response == null || response.getUsage() == null) {
+                if (response == null || (response.getUsage() == null && !price.isFixedRequest())) {
                     writeLog(reqId, user, featureCode, attempt, config, null, 0L, 0L, null,
                             AiUsageLogService.OUTCOME_USAGE_MISSING, finishReason(response), mode, durationMs);
                     throw new AiUpstreamException(AiUpstreamException.CODE_USAGE_MISSING, featureCode, reqId,
@@ -182,7 +213,7 @@ public class AiExecutionTemplate {
                 }
 
                 AiUsage usage = response.getUsage();
-                long attemptProviderCost = pricingService.computeProviderCostMicro(price, usage);
+                long attemptProviderCost = usage == null ? 0L : pricingService.computeProviderCostMicro(price, usage);
                 providerCostTotal += attemptProviderCost;
 
                 // Content filter: hoàn 100%, không retry vô ích (E-08).
@@ -213,6 +244,10 @@ public class AiExecutionTemplate {
                     feedback = e.getMessage();
                     lastCauseCode = AiUpstreamException.CAUSE_INVALID_OUTPUT;
                     continue;
+                }
+
+                if (finalizer != null) {
+                    value = finalizer.finalizeSuccess(value);
                 }
 
                 long wouldCharge = chargeable ? pricingService.computeBilledMicro(price, usage) : 0L;
@@ -290,6 +325,8 @@ public class AiExecutionTemplate {
                 .maxOutputTokens(config.getMaxOutputTokens())
                 .temperature(config.getTemperature())
                 .responseFormat(RESPONSE_FORMAT_JSON)
+                .audioData(raw == null ? null : raw.getAudioData())
+                .audioFilename(raw == null ? null : raw.getAudioFilename())
                 .build();
     }
 

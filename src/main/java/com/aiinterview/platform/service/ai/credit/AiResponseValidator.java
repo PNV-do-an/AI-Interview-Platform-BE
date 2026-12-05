@@ -28,12 +28,23 @@ public class AiResponseValidator {
 
     /** {@code true} nếu output bị cắt do chạm {@code max_output_tokens}. */
     public static boolean isTruncated(AiResponse response) {
-        return response != null && FINISH_LENGTH.equalsIgnoreCase(trim(response.getFinishReason()));
+        return response != null && FINISH_LENGTH.equals(normalizeFinishReason(response.getFinishReason()));
     }
 
     /** {@code true} nếu provider chặn nội dung (content filter) — không retry được. */
     public static boolean isContentBlocked(AiResponse response) {
-        return response != null && FINISH_CONTENT_BLOCKED.equalsIgnoreCase(trim(response.getFinishReason()));
+        return response != null && FINISH_CONTENT_BLOCKED.equals(normalizeFinishReason(response.getFinishReason()));
+    }
+
+    public static String normalizeFinishReason(String reason) {
+        if (reason == null) return null;
+        return switch (reason.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case "STOP" -> FINISH_STOP;
+            case "LENGTH", "MAX_TOKENS" -> FINISH_LENGTH;
+            case "CONTENT_BLOCKED", "CONTENT_FILTER", "SAFETY", "RECITATION", "BLOCKLIST",
+                    "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT" -> FINISH_CONTENT_BLOCKED;
+            default -> reason.trim();
+        };
     }
 
     /**
@@ -42,6 +53,9 @@ public class AiResponseValidator {
      * @throws AiInvalidOutputException khi provider trả nội dung rỗng
      */
     public String requireContent(AiResponse response) {
+        if (isTruncated(response) || isContentBlocked(response)) {
+            throw new AiInvalidOutputException("Provider output is truncated or blocked");
+        }
         String content = response == null ? null : response.getContent();
         if (content == null || content.isBlank()) {
             throw new AiInvalidOutputException("Nội dung trả về rỗng");
