@@ -79,16 +79,20 @@ public class CvServiceImpl implements CvService {
 
         // Ghi file vật lý trước khi gọi AI đúng như hành vi cũ (không phải DB, không mở transaction).
         String fileName = persistCvFile(file);
-
-        AiExecutionResult<CvParseResponse> result = aiExecutionTemplate.execute(
-                ScanCvUploadHandler.FEATURE_CODE, rawText,
-                AiCreditHeaders.currentRequestId(), AiCreditHeaders.currentIdempotencyKey());
-        CvParseResponse parsed = result.getValue();
-        parsed.setFileName(fileName);
-        result.setValue(attachRecommendations(
-                cvPersistService.persistParsedCv(user, rawText, fileName, storageDir(), parsed),
-                user.getId()));
-        return result;
+        try {
+            return aiExecutionTemplate.execute(
+                    ScanCvUploadHandler.FEATURE_CODE, rawText,
+                    AiCreditHeaders.currentRequestId(), AiCreditHeaders.currentIdempotencyKey(),
+                    parsed -> {
+                        parsed.setFileName(fileName);
+                        return attachRecommendations(
+                                cvPersistService.persistParsedCv(user, rawText, fileName, storageDir(), parsed),
+                                user.getId());
+                    });
+        } catch (RuntimeException e) {
+            deleteUploadedFile(fileName);
+            throw e;
+        }
     }
 
     @Override
@@ -96,13 +100,12 @@ public class CvServiceImpl implements CvService {
         if (cvText == null || cvText.isBlank()) {
             throw new BadRequestException("CV text không được để trống");
         }
-        AiExecutionResult<CvParseResponse> result = aiExecutionTemplate.execute(
+        return aiExecutionTemplate.execute(
                 ScanCvTextHandler.FEATURE_CODE, cvText,
-                AiCreditHeaders.currentRequestId(), AiCreditHeaders.currentIdempotencyKey());
-        result.setValue(attachRecommendations(
-                cvPersistService.persistParsedCv(user, cvText, null, null, result.getValue()),
-                user.getId()));
-        return result;
+                AiCreditHeaders.currentRequestId(), AiCreditHeaders.currentIdempotencyKey(),
+                parsed -> attachRecommendations(
+                        cvPersistService.persistParsedCv(user, cvText, null, null, parsed),
+                        user.getId()));
     }
 
     @Override
@@ -224,5 +227,16 @@ public class CvServiceImpl implements CvService {
 
     private String storageDir() {
         return Paths.get(cvUploadDir).toAbsolutePath().normalize().toString();
+    }
+
+    private void deleteUploadedFile(String fileName) {
+        if (fileName == null || fileName.isBlank()) return;
+        try {
+            Path target = Paths.get(storageDir(), fileName).toAbsolutePath().normalize();
+            Path root = Paths.get(storageDir()).toAbsolutePath().normalize();
+            if (target.startsWith(root)) Files.deleteIfExists(target);
+        } catch (IOException e) {
+            log.error("Không dọn được file CV mồ côi: {}", fileName, e);
+        }
     }
 }
