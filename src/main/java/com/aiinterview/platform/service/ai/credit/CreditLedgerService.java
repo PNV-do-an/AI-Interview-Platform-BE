@@ -2,6 +2,7 @@ package com.aiinterview.platform.service.ai.credit;
 
 import com.aiinterview.platform.common.exception.AiCreditInsufficientException;
 import com.aiinterview.platform.common.exception.AiCreditMonthlyCapExceededException;
+import com.aiinterview.platform.common.exception.AiRequestConflictException;
 import com.aiinterview.platform.config.AiCreditProperties;
 import com.aiinterview.platform.model.entity.AiCreditBalance;
 import com.aiinterview.platform.model.entity.AiCreditPeriod;
@@ -10,6 +11,7 @@ import com.aiinterview.platform.model.entity.User;
 import com.aiinterview.platform.model.repository.AiCreditBalanceRepository;
 import com.aiinterview.platform.model.repository.AiCreditPeriodRepository;
 import com.aiinterview.platform.model.repository.AiCreditTxRepository;
+import com.aiinterview.platform.service.ai.credit.LegacyAiCreditMigrationService;
 import com.aiinterview.platform.service.ai.credit.model.AiSettleResult;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -45,6 +47,7 @@ public class CreditLedgerService {
     public static final String ENTRY_REFUND = "REFUND";
     public static final String ENTRY_EXPIRE = "EXPIRE";
     public static final String ENTRY_SHORTFALL = "SHORTFALL";
+    public static final String ENTRY_PURCHASE = "PURCHASE";
 
     public static final String STATUS_GRANTED = "GRANTED";
     public static final String STATUS_RESERVED = "RESERVED";
@@ -57,6 +60,60 @@ public class CreditLedgerService {
     private final AiCreditPeriodRepository periodRepository;
     private final AiCreditTxRepository txRepository;
     private final AiCreditProperties properties;
+    private final LegacyAiCreditMigrationService legacyMigrationService;
+
+    public CreditLedgerService(AiCreditBalanceRepository balanceRepository,
+                                AiCreditPeriodRepository periodRepository,
+                                AiCreditTxRepository txRepository,
+                                AiCreditProperties properties) {
+        this(balanceRepository, periodRepository, txRepository, properties, null);
+    }
+
+    public CreditLedgerService(AiCreditBalanceRepository balanceRepository,
+                                AiCreditPeriodRepository periodRepository,
+                                AiCreditTxRepository txRepository,
+                                AiCreditProperties properties,
+                                LegacyAiCreditMigrationService legacyMigrationService) {
+        this.balanceRepository = balanceRepository;
+        this.periodRepository = periodRepository;
+        this.txRepository = txRepository;
+        this.properties = properties;
+        this.legacyMigrationService = legacyMigrationService;
+    }
+
+    @Transactional(readOnly = true)
+    public long getBalanceMicro(User user) {
+        return balanceRepository.findByUserId(user.getId()).map(b -> nz(b.getBalanceMicro())).orElse(0L);
+    }
+
+    @Transactional
+    public long addPurchasedCredit(User user, long credits, String idempotencyKey, Long packageId) {
+        if (credits <= 0) throw new IllegalArgumentException("Số credit mua phải lớn hơn 0");
+        String requestId = "purchase:" + user.getId() + ":" + idempotencyKey;
+        Optional<AiCreditTx> existing = txRepository.findFirstByUserIdAndIdempotencyKey(user.getId(), idempotencyKey);
+        if (existing.isPresent()) return nz(balanceRepository.findByUserIdForUpdate(user.getId()).orElseThrow().getBalanceMicro());
+        AiCreditBalance balance = lockBalance(user);
+        long amount = Math.multiplyExact(credits, 1_000_000L);
+        long after = nz(balance.getBalanceMicro()) + amount;
+        balance.setBalanceMicro(after);
+        balanceRepository.save(balance);
+        txRepository.save(AiCreditTx.builder().user(user).requestId(requestId).idempotencyKey(idempotencyKey)
+                .entryType(ENTRY_PURCHASE).status("SETTLED").amountMicro(amount).balanceAfterMicro(after)
+                .featureCode("AI_CREDIT_PACKAGE:" + packageId).build());
+        return after;
+    }
+
+    @Transactional(readOnly = true)
+    public boolean hasPurchase(String idempotencyKey) {
+        return idempotencyKey != null && txRepository.findFirstByIdempotencyKey(idempotencyKey).isPresent();
+    }
+
+    @Transactional(readOnly = true)
+    public boolean hasPurchase(User user, String idempotencyKey, Long packageId) {
+        return txRepository.findFirstByUserIdAndIdempotencyKey(user.getId(), idempotencyKey)
+                .map(tx -> ("AI_CREDIT_PACKAGE:" + packageId).equals(tx.getFeatureCode()))
+                .orElse(false);
+    }
 
     /**
      * Cấp grant miễn phí cho kỳ tháng {@code period} (YYYY-MM). Idempotent theo
@@ -77,6 +134,7 @@ public class CreditLedgerService {
         }
 
         long grantMicro = properties.monthlyGrantMicro();
+        expirePreviousGrant(user, period, balance);
         AiCreditPeriod created = periodRepository.save(AiCreditPeriod.builder()
                 .user(user)
                 .period(period)
@@ -110,6 +168,7 @@ public class CreditLedgerService {
      */
     @Transactional
     public AiCreditPeriod ensurePeriod(User user) {
+        if (legacyMigrationService != null) legacyMigrationService.migrateUser(user);
         return grantMonthly(user, currentPeriod());
     }
 
@@ -147,10 +206,12 @@ public class CreditLedgerService {
         if (reserveMicro <= 0) {
             throw new IllegalArgumentException("reserveMicro phải lớn hơn 0");
         }
+        if (legacyMigrationService != null) legacyMigrationService.migrateUser(user);
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-            Optional<AiCreditTx> replay = txRepository.findFirstByIdempotencyKey(idempotencyKey);
+            Optional<AiCreditTx> replay = txRepository.findFirstByUserIdAndIdempotencyKey(user.getId(), idempotencyKey);
             if (replay.isPresent()) {
-                return replay.get();
+                throw new AiRequestConflictException("AI_REQUEST_CONFLICT", 409,
+                        "Idempotency-Key da duoc xu ly hoac dang duoc xu ly");
             }
         }
         Optional<AiCreditTx> existingReserve = txRepository.findFirstByRequestIdAndEntryType(requestId, ENTRY_RESERVE);
@@ -166,7 +227,8 @@ public class CreditLedgerService {
 
         AiCreditPeriod period = periodRepository.findByUserIdAndPeriod(user.getId(), currentPeriod()).orElse(null);
         long grantRemaining = period == null ? 0L
-                : Math.max(0L, nz(period.getGrantedMicro()) - nz(period.getGrantUsedMicro()));
+                : Math.max(0L, nz(period.getGrantedMicro()) - nz(period.getGrantUsedMicro())
+                - nz(period.getGrantHeldMicro()));
         long paidPortion = Math.max(0L, reserveMicro - Math.min(reserveMicro, grantRemaining));
         long paidUsed = period == null ? 0L : nz(period.getPaidUsedMicro());
         long capMicro = properties.monthlyCapMicro();
@@ -187,9 +249,17 @@ public class CreditLedgerService {
                 .balanceAfterMicro(newBalance)
                 .status(STATUS_RESERVED)
                 .expiresAt(LocalDateTime.now().plusSeconds(ttl))
+                .period(period == null ? currentPeriod() : period.getPeriod())
+                .grantReservedMicro(reserveMicro - paidPortion)
+                .paidReservedMicro(paidPortion)
                 .user(user)
                 .featureCode(featureCode)
                 .build();
+        if (period != null) {
+            period.setGrantHeldMicro(nz(period.getGrantHeldMicro()) + reserveMicro - paidPortion);
+            period.setPaidHeldMicro(nz(period.getPaidHeldMicro()) + paidPortion);
+            periodRepository.save(period);
+        }
         return txRepository.save(tx);
     }
 
@@ -201,7 +271,7 @@ public class CreditLedgerService {
      */
     @Transactional
     public AiSettleResult settle(String requestId, long billedMicro, long providerCostMicro, String priceSnapshot) {
-        Optional<AiCreditTx> reserveOpt = txRepository.findFirstByRequestIdAndEntryType(requestId, ENTRY_RESERVE);
+        Optional<AiCreditTx> reserveOpt = txRepository.findReservationForUpdate(requestId);
         if (reserveOpt.isEmpty()) {
             throw new IllegalStateException("Không tìm thấy reservation cho requestId=" + requestId);
         }
@@ -219,18 +289,18 @@ public class CreditLedgerService {
         AiCreditBalance balance = lockBalance(reserve.getUser());
         long current = nz(balance.getBalanceMicro());
 
-        String periodKey = currentPeriod();
+        String periodKey = reserve.getPeriod() == null ? currentPeriod() : reserve.getPeriod();
         AiCreditPeriod period = periodRepository.findByUserIdAndPeriod(reserve.getUser().getId(), periodKey)
                 .orElse(null);
-        long grantRemaining = period == null ? 0L
-                : Math.max(0L, nz(period.getGrantedMicro()) - nz(period.getGrantUsedMicro()));
-        long chargedFromGrant = Math.min(billed, grantRemaining);
+        long reservedGrant = nz(reserve.getGrantReservedMicro());
+        long reservedPaid = nz(reserve.getPaidReservedMicro());
+        long chargedFromGrant = Math.min(billed, reservedGrant);
         long requestedPaid = billed - chargedFromGrant;
 
         long capMicro = properties.monthlyCapMicro();
         long paidUsed = period == null ? 0L : nz(period.getPaidUsedMicro());
         long remainingCap = Math.max(0L, capMicro - paidUsed);
-        long chargedFromPaid = Math.min(requestedPaid, remainingCap);
+        long chargedFromPaid = Math.min(requestedPaid, Math.max(remainingCap, reservedPaid));
         long charged = chargedFromGrant + chargedFromPaid;
 
         long refund = Math.max(0L, reserved - charged);
@@ -248,6 +318,8 @@ public class CreditLedgerService {
         if (period != null && charged > 0) {
             period.setGrantUsedMicro(nz(period.getGrantUsedMicro()) + chargedFromGrant);
             period.setPaidUsedMicro(nz(period.getPaidUsedMicro()) + chargedFromPaid);
+            period.setGrantHeldMicro(Math.max(0L, nz(period.getGrantHeldMicro()) - reservedGrant));
+            period.setPaidHeldMicro(Math.max(0L, nz(period.getPaidHeldMicro()) - reservedPaid));
             periodRepository.save(period);
         }
 
@@ -302,7 +374,7 @@ public class CreditLedgerService {
      */
     @Transactional
     public long refund(String requestId) {
-        Optional<AiCreditTx> reserveOpt = txRepository.findFirstByRequestIdAndEntryType(requestId, ENTRY_RESERVE);
+        Optional<AiCreditTx> reserveOpt = txRepository.findReservationForUpdate(requestId);
         if (reserveOpt.isEmpty()) {
             return 0L;
         }
@@ -324,10 +396,12 @@ public class CreditLedgerService {
         List<AiCreditTx> candidates =
                 txRepository.findByStatusAndExpiresAtBefore(STATUS_RESERVED, now);
         int processed = 0;
-        for (AiCreditTx reserve : candidates) {
-            if (!STATUS_RESERVED.equals(reserve.getStatus())) {
+        for (AiCreditTx candidate : candidates) {
+            Optional<AiCreditTx> locked = txRepository.findReservationForUpdate(candidate.getRequestId());
+            if (locked.isEmpty() || !STATUS_RESERVED.equals(locked.get().getStatus())) {
                 continue;
             }
+            AiCreditTx reserve = locked.get();
             long refunded = releaseReservation(reserve, ENTRY_EXPIRE, STATUS_EXPIRED);
             log.warn("ai.reservation.expired requestId={} refundedMicro={}", reserve.getRequestId(), refunded);
             processed++;
@@ -349,6 +423,13 @@ public class CreditLedgerService {
         balanceRepository.save(balance);
 
         reserve.setStatus(finalStatus);
+        AiCreditPeriod period = reserve.getPeriod() == null ? null
+                : periodRepository.findByUserIdAndPeriod(reserve.getUser().getId(), reserve.getPeriod()).orElse(null);
+        if (period != null) {
+            period.setGrantHeldMicro(Math.max(0L, nz(period.getGrantHeldMicro()) - nz(reserve.getGrantReservedMicro())));
+            period.setPaidHeldMicro(Math.max(0L, nz(period.getPaidHeldMicro()) - nz(reserve.getPaidReservedMicro())));
+            periodRepository.save(period);
+        }
         txRepository.save(reserve);
 
         txRepository.save(AiCreditTx.builder()
@@ -376,6 +457,23 @@ public class CreditLedgerService {
         return balanceRepository.findByUserId(reserve.getUser().getId())
                 .map(b -> nz(b.getBalanceMicro()))
                 .orElse(0L);
+    }
+
+    private void expirePreviousGrant(User user, String period, AiCreditBalance balance) {
+        String previousPeriod = YearMonth.parse(period).minusMonths(1).toString();
+        AiCreditPeriod previous = periodRepository.findByUserIdAndPeriod(user.getId(), previousPeriod).orElse(null);
+        if (previous == null) return;
+        long remaining = Math.max(0L, nz(previous.getGrantedMicro()) - nz(previous.getGrantUsedMicro())
+                - nz(previous.getGrantHeldMicro()) - nz(previous.getGrantExpiredMicro()));
+        long expired = Math.min(remaining, Math.max(0L, nz(balance.getBalanceMicro())));
+        if (expired <= 0) return;
+        long after = nz(balance.getBalanceMicro()) - expired;
+        balance.setBalanceMicro(after);
+        previous.setGrantExpiredMicro(nz(previous.getGrantExpiredMicro()) + expired);
+        periodRepository.save(previous);
+        txRepository.save(AiCreditTx.builder().requestId("expire-grant:" + user.getId() + ":" + previousPeriod)
+                .entryType(ENTRY_EXPIRE).amountMicro(-expired).balanceAfterMicro(after)
+                .status(STATUS_EXPIRED).user(user).period(previousPeriod).build());
     }
 
     private static long nz(Long value) {

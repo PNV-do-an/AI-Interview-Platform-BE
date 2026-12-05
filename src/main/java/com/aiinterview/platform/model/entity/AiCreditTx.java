@@ -65,6 +65,27 @@ public class AiCreditTx {
     @Column(name = "expires_at")
     private LocalDateTime expiresAt;
 
+    @Column(name = "period", length = 7)
+    private String period;
+
+    @Builder.Default
+    @Column(name = "grant_reserved_micro", nullable = false)
+    private Long grantReservedMicro = 0L;
+
+    @Builder.Default
+    @Column(name = "paid_reserved_micro", nullable = false)
+    private Long paidReservedMicro = 0L;
+
+    @Builder.Default
+    @Column(name = "shortfall_micro", nullable = false)
+    private Long shortfallMicro = 0L;
+
+    @Column(name = "requested_billed_micro")
+    private Long requestedBilledMicro;
+
+    @Column(name = "provider_cost_micro")
+    private Long providerCostMicro;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false)
     private User user;

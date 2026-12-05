@@ -45,6 +45,18 @@ public class AiCreditPeriod {
     @Builder.Default
     private Long paidUsedMicro = 0L;
 
+    @Column(name = "grant_held_micro", nullable = false)
+    @Builder.Default
+    private Long grantHeldMicro = 0L;
+
+    @Column(name = "paid_held_micro", nullable = false)
+    @Builder.Default
+    private Long paidHeldMicro = 0L;
+
+    @Column(name = "grant_expired_micro", nullable = false)
+    @Builder.Default
+    private Long grantExpiredMicro = 0L;
+
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
 

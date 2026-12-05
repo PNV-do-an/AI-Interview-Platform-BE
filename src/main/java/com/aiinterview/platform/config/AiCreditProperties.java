@@ -35,6 +35,9 @@ public class AiCreditProperties {
      */
     private boolean maintenanceEnabled = true;
 
+    /** Total wall-clock budget; TTL must also cover finalization. */
+    private long requestBudgetMs = 90_000;
+
     public long monthlyGrantMicro() {
         return (long) monthlyGrantCredits * 1_000_000L;
     }
