@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS ai_credit_tx (
     shortfall_micro BIGINT NOT NULL DEFAULT 0,
     requested_billed_micro BIGINT NULL,
     provider_cost_micro BIGINT NULL,
+    response_payload LONGTEXT NULL,
     created_at DATETIME(6) NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uk_ai_credit_tx_request_entry (request_id, entry_type),

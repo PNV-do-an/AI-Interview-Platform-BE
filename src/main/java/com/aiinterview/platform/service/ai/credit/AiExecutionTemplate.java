@@ -14,6 +14,9 @@ import com.aiinterview.platform.service.ai.credit.model.AiResolvedPrice;
 import com.aiinterview.platform.service.ai.credit.model.AiResponse;
 import com.aiinterview.platform.service.ai.credit.model.AiSettleResult;
 import com.aiinterview.platform.service.ai.credit.model.AiUsage;
+import com.aiinterview.platform.model.entity.AiCreditTx;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.aiinterview.platform.service.infra.OpenAiClient;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.Authentication;
@@ -57,6 +60,7 @@ public class AiExecutionTemplate {
     private final AiRateLimiter rateLimiter;
 
     private final Map<String, AiFeatureHandler<?>> handlersByCode;
+    private ObjectMapper objectMapper;
 
     public AiExecutionTemplate(AiFeatureConfigService featureConfigService,
                                AiPricingService pricingService,
@@ -72,6 +76,11 @@ public class AiExecutionTemplate {
         this.usageLogService = usageLogService;
         this.rateLimiter = rateLimiter;
         this.handlersByCode = indexHandlers(handlers);
+    }
+
+    @Autowired
+    public void setObjectMapper(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
     }
 
     /**
@@ -131,6 +140,13 @@ public class AiExecutionTemplate {
         String userKey = user == null ? "system" : String.valueOf(user.getId());
         log.info("ai.request.start requestId={} userId={} featureCode={} mode={}",
                 reqId, userKey, featureCode, mode);
+
+        if (user != null && idempotencyKey != null && !idempotencyKey.isBlank()) {
+            var replay = creditLedgerService.findCompletedAiRequest(user, idempotencyKey);
+            if (replay.isPresent()) {
+                return replayResult(handler, replay.get(), mode);
+            }
+        }
 
         // 2. Rate limit trước khi tốn bất kỳ chi phí nào (AC-RATE-01).
         rateLimiter.acquire(userKey, featureCode);
@@ -270,6 +286,14 @@ public class AiExecutionTemplate {
                             settled.getBalanceAfterMicro());
                 }
 
+                if (reserved && idempotencyKey != null && !idempotencyKey.isBlank()) {
+                    try {
+                        creditLedgerService.storeResponsePayload(reqId, objectMapper.writeValueAsString(response));
+                    } catch (Exception e) {
+                        log.error("ai.replay_persist.failed requestId={} featureCode={}", reqId, featureCode, e);
+                    }
+                }
+
                 return AiExecutionResult.<T>builder()
                         .value(value)
                         .billedMicro(chargedMicro)
@@ -379,6 +403,29 @@ public class AiExecutionTemplate {
             // Job TTL vẫn dọn được reservation treo; không che lỗi gốc của request.
             log.error("ai.refund.failed requestId={} featureCode={}", requestId, featureCode, e);
         }
+    }
+
+    private <T> AiExecutionResult<T> replayResult(AiFeatureHandler<T> handler, AiCreditTx tx, String mode) {
+        try {
+            AiResponse response = objectMapper.readValue(tx.getResponsePayload(), AiResponse.class);
+            T value = handler.parse(response);
+            return AiExecutionResult.<T>builder()
+                    .value(value)
+                    .billedMicro(nz(tx.getRequestedBilledMicro()))
+                    .providerCostMicro(nz(tx.getProviderCostMicro()))
+                    .balanceAfterMicro(nz(tx.getBalanceAfterMicro()))
+                    .requestId(tx.getRequestId())
+                    .mode(mode)
+                    .attempts(1)
+                    .idempotentReplay(true)
+                    .build();
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not replay AI result", e);
+        }
+    }
+
+    private static long nz(Long value) {
+        return value == null ? 0L : value;
     }
 
     @SuppressWarnings("unchecked")

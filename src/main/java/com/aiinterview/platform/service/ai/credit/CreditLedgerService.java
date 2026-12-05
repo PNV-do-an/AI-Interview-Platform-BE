@@ -115,6 +115,21 @@ public class CreditLedgerService {
                 .orElse(false);
     }
 
+    @Transactional(readOnly = true)
+    public Optional<AiCreditTx> findCompletedAiRequest(User user, String idempotencyKey) {
+        return txRepository.findFirstByUserIdAndIdempotencyKeyAndEntryType(
+                        user.getId(), idempotencyKey, ENTRY_RESERVE)
+                .filter(tx -> tx.getResponsePayload() != null && !tx.getResponsePayload().isBlank());
+    }
+
+    @Transactional
+    public void storeResponsePayload(String requestId, String responsePayload) {
+        txRepository.findReservationForUpdate(requestId).ifPresent(tx -> {
+            tx.setResponsePayload(responsePayload);
+            txRepository.save(tx);
+        });
+    }
+
     /**
      * Cấp grant miễn phí cho kỳ tháng {@code period} (YYYY-MM). Idempotent theo
      * unique {@code (user_id, period)}.
@@ -208,7 +223,8 @@ public class CreditLedgerService {
         }
         if (legacyMigrationService != null) legacyMigrationService.migrateUser(user);
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-            Optional<AiCreditTx> replay = txRepository.findFirstByUserIdAndIdempotencyKey(user.getId(), idempotencyKey);
+            Optional<AiCreditTx> replay = txRepository.findFirstByUserIdAndIdempotencyKeyAndEntryType(
+                    user.getId(), idempotencyKey, ENTRY_RESERVE);
             if (replay.isPresent()) {
                 throw new AiRequestConflictException("AI_REQUEST_CONFLICT", 409,
                         "Idempotency-Key da duoc xu ly hoac dang duoc xu ly");
@@ -324,6 +340,9 @@ public class CreditLedgerService {
         }
 
         reserve.setStatus(STATUS_SETTLED);
+        reserve.setRequestedBilledMicro(charged);
+        reserve.setProviderCostMicro(providerCostMicro);
+        reserve.setBalanceAfterMicro(newBalance);
         txRepository.save(reserve);
 
         long netAmount = refund > 0 ? refund : -extraDeducted;

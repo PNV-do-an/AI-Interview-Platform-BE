@@ -86,6 +86,10 @@ public class AiCreditTx {
     @Column(name = "provider_cost_micro")
     private Long providerCostMicro;
 
+    @Lob
+    @Column(name = "response_payload", columnDefinition = "LONGTEXT")
+    private String responsePayload;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false)
     private User user;

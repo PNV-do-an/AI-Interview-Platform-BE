@@ -29,6 +29,9 @@ public interface AiCreditTxRepository extends JpaRepository<AiCreditTx, Long> {
 
     Optional<AiCreditTx> findFirstByUserIdAndIdempotencyKey(Long userId, String idempotencyKey);
 
+    Optional<AiCreditTx> findFirstByUserIdAndIdempotencyKeyAndEntryType(
+            Long userId, String idempotencyKey, String entryType);
+
     List<AiCreditTx> findByRequestIdOrderByIdAsc(String requestId);
 
     List<AiCreditTx> findByStatusAndExpiresAtBefore(String status, LocalDateTime now);
