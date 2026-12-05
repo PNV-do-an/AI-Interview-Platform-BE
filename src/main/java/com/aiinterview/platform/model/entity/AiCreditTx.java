@@ -17,8 +17,8 @@ import java.time.LocalDateTime;
         uniqueConstraints = {
                 @UniqueConstraint(name = "uk_ai_credit_tx_request_entry",
                         columnNames = {"request_id", "entry_type"}),
-                @UniqueConstraint(name = "uk_ai_credit_tx_idempotency",
-                        columnNames = {"idempotency_key"})
+                @UniqueConstraint(name = "uk_ai_credit_tx_user_idempotency",
+                        columnNames = {"user_id", "idempotency_key"})
         },
         indexes = {
                 @Index(name = "idx_ai_credit_tx_request", columnList = "request_id"),

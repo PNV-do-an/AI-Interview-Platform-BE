@@ -7,6 +7,14 @@ SET @sql := IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHE
     'ALTER TABLE ai_feature_config ADD COLUMN billing_type VARCHAR(16) NOT NULL DEFAULT ''METERED''', 'DO 0');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
+SET @sql := IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ai_credit_tx' AND INDEX_NAME = 'uk_ai_credit_tx_idempotency') > 0,
+    'ALTER TABLE ai_credit_tx DROP INDEX uk_ai_credit_tx_idempotency', 'DO 0');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @sql := IF((SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ai_credit_tx' AND INDEX_NAME = 'uk_ai_credit_tx_user_idempotency') = 0,
+    'ALTER TABLE ai_credit_tx ADD UNIQUE KEY uk_ai_credit_tx_user_idempotency (user_id, idempotency_key)', 'DO 0');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
 UPDATE ai_feature_config
 SET billing_type = 'FIXED'
 WHERE feature_code = 'AI_INTERVIEW_TRANSCRIBE';

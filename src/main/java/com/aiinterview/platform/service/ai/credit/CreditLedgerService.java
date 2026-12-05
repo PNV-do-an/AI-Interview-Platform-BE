@@ -89,15 +89,19 @@ public class CreditLedgerService {
     @Transactional
     public long addPurchasedCredit(User user, long credits, String idempotencyKey, Long packageId) {
         if (credits <= 0) throw new IllegalArgumentException("Số credit mua phải lớn hơn 0");
+        String scopedKey = ScopedIdempotencyKey.forUser("PURCHASE", user.getId(), idempotencyKey);
         String requestId = "purchase:" + user.getId() + ":" + idempotencyKey;
-        Optional<AiCreditTx> existing = txRepository.findFirstByUserIdAndIdempotencyKey(user.getId(), idempotencyKey);
-        if (existing.isPresent()) return nz(balanceRepository.findByUserIdForUpdate(user.getId()).orElseThrow().getBalanceMicro());
+        Optional<AiCreditTx> existing = txRepository.findFirstByUserIdAndIdempotencyKey(user.getId(), scopedKey);
+        if (existing.isPresent()) {
+            verifyPurchasePackage(existing.get(), packageId);
+            return nz(balanceRepository.findByUserIdForUpdate(user.getId()).orElseThrow().getBalanceMicro());
+        }
         AiCreditBalance balance = lockBalance(user);
         long amount = Math.multiplyExact(credits, 1_000_000L);
         long after = nz(balance.getBalanceMicro()) + amount;
         balance.setBalanceMicro(after);
         balanceRepository.save(balance);
-        txRepository.save(AiCreditTx.builder().user(user).requestId(requestId).idempotencyKey(idempotencyKey)
+        txRepository.save(AiCreditTx.builder().user(user).requestId(requestId).idempotencyKey(scopedKey)
                 .entryType(ENTRY_PURCHASE).status("SETTLED").amountMicro(amount).balanceAfterMicro(after)
                 .featureCode("AI_CREDIT_PACKAGE:" + packageId).build());
         return after;
@@ -110,15 +114,23 @@ public class CreditLedgerService {
 
     @Transactional(readOnly = true)
     public boolean hasPurchase(User user, String idempotencyKey, Long packageId) {
-        return txRepository.findFirstByUserIdAndIdempotencyKey(user.getId(), idempotencyKey)
-                .map(tx -> ("AI_CREDIT_PACKAGE:" + packageId).equals(tx.getFeatureCode()))
-                .orElse(false);
+        String scopedKey = ScopedIdempotencyKey.forUser("PURCHASE", user.getId(), idempotencyKey);
+        return txRepository.findFirstByUserIdAndIdempotencyKey(user.getId(), scopedKey)
+                .map(tx -> { verifyPurchasePackage(tx, packageId); return true; }).orElse(false);
+    }
+
+    private void verifyPurchasePackage(AiCreditTx tx, Long packageId) {
+        if (!("AI_CREDIT_PACKAGE:" + packageId).equals(tx.getFeatureCode())) {
+            throw new AiRequestConflictException("AI_PURCHASE_KEY_CONFLICT", 409,
+                    "Idempotency-Key da duoc dung cho goi AI khac");
+        }
     }
 
     @Transactional(readOnly = true)
     public Optional<AiCreditTx> findCompletedAiRequest(User user, String idempotencyKey) {
+        String scopedKey = ScopedIdempotencyKey.forUser("AI", user.getId(), idempotencyKey);
         return txRepository.findFirstByUserIdAndIdempotencyKeyAndEntryType(
-                        user.getId(), idempotencyKey, ENTRY_RESERVE)
+                        user.getId(), scopedKey, ENTRY_RESERVE)
                 .filter(tx -> tx.getResponsePayload() != null && !tx.getResponsePayload().isBlank());
     }
 
@@ -222,9 +234,11 @@ public class CreditLedgerService {
             throw new IllegalArgumentException("reserveMicro phải lớn hơn 0");
         }
         if (legacyMigrationService != null) legacyMigrationService.migrateUser(user);
+        String scopedKey = idempotencyKey == null || idempotencyKey.isBlank()
+                ? idempotencyKey : ScopedIdempotencyKey.forUser("AI", user.getId(), idempotencyKey);
         if (idempotencyKey != null && !idempotencyKey.isBlank()) {
             Optional<AiCreditTx> replay = txRepository.findFirstByUserIdAndIdempotencyKeyAndEntryType(
-                    user.getId(), idempotencyKey, ENTRY_RESERVE);
+                    user.getId(), scopedKey, ENTRY_RESERVE);
             if (replay.isPresent()) {
                 throw new AiRequestConflictException("AI_REQUEST_CONFLICT", 409,
                         "Idempotency-Key da duoc xu ly hoac dang duoc xu ly");
@@ -259,7 +273,7 @@ public class CreditLedgerService {
         long ttl = properties.reservationTtl(ttlSeconds);
         AiCreditTx tx = AiCreditTx.builder()
                 .requestId(requestId)
-                .idempotencyKey(idempotencyKey)
+                .idempotencyKey(scopedKey)
                 .entryType(ENTRY_RESERVE)
                 .amountMicro(-reserveMicro)
                 .balanceAfterMicro(newBalance)

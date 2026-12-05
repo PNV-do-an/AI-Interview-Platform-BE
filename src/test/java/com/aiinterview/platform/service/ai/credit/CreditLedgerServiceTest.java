@@ -250,6 +250,26 @@ class CreditLedgerServiceTest {
     }
 
     @Test
+    void scopedKeysSeparateUsersAndBusinessFlows() {
+        assertThat(ScopedIdempotencyKey.forUser("AI", 1L, "same-key"))
+                .isNotEqualTo(ScopedIdempotencyKey.forUser("PURCHASE", 1L, "same-key"));
+        assertThat(ScopedIdempotencyKey.forUser("AI", 1L, "same-key"))
+                .isNotEqualTo(ScopedIdempotencyKey.forUser("AI", 2L, "same-key"));
+    }
+
+    @Test
+    void reusingPurchaseKeyForAnotherPackageConflicts() {
+        String scopedKey = ScopedIdempotencyKey.forUser("PURCHASE", user.getId(), "purchase-key");
+        AiCreditTx existing = AiCreditTx.builder().user(user).idempotencyKey(scopedKey)
+                .featureCode("AI_CREDIT_PACKAGE:10").entryType(CreditLedgerService.ENTRY_PURCHASE).build();
+        when(txRepository.findFirstByUserIdAndIdempotencyKey(user.getId(), scopedKey))
+                .thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> service.hasPurchase(user, "purchase-key", 11L))
+                .isInstanceOf(AiRequestConflictException.class);
+    }
+
+    @Test
     void insufficientCreditDoesNotCreateAnyLedgerEntry() {
         // Arrange: chỉ có 100 µc
         seedCredit(100L);

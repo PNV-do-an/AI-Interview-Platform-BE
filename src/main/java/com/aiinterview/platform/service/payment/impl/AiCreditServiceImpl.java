@@ -11,6 +11,7 @@ import com.aiinterview.platform.model.enums.AiCreditTxType;
 import com.aiinterview.platform.model.repository.AiCreditLedgerRepository;
 import com.aiinterview.platform.service.ai.credit.CreditLedgerService;
 import com.aiinterview.platform.service.ai.credit.LegacyAiCreditMigrationService;
+import com.aiinterview.platform.service.ai.credit.ScopedIdempotencyKey;
 import com.aiinterview.platform.model.repository.AiCreditPackageRepository;
 import com.aiinterview.platform.model.repository.AiCreditUsageRepository;
 import com.aiinterview.platform.service.payment.AiCreditService;
@@ -65,7 +66,8 @@ public class AiCreditServiceImpl implements AiCreditService {
         long finalPrice = pkg.getPrice() - (pkg.getPrice() * discount / 100);
         creditLedgerService.ensurePeriod(user);
         walletService.debitAvailable(user, finalPrice, "PACKAGE_PURCHASE", "AI_PACKAGE", pkg.getId(),
-                "AI-PKG-" + idempotencyKey, "Mua goi AI " + pkg.getName());
+                "AI-PKG-" + ScopedIdempotencyKey.forUser("PURCHASE", user.getId(), idempotencyKey),
+                "Mua goi AI " + pkg.getName());
         creditLedgerService.addPurchasedCredit(user, pkg.getCredits(), idempotencyKey, pkg.getId());
     }
 
