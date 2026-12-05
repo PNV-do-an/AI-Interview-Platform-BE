@@ -474,7 +474,7 @@ Trước batch này có 9 `*Test.java` tồn tại nhưng **không** script nào
 | `service/job/impl/PositionRecommendationServiceImplTest` | 7 | so khớp qua `SkillMatcher`, xếp hạng theo số khớp → % khớp → title, bỏ vị trí 0 khớp, limit sau khi xếp hạng, `matchPosition` 404 |
 | `service/admin/impl/AdminPositionServiceImplTest` | 11 | skills nhập tay được trim/khử trùng, chỉ gọi AI khi thiếu skills, slug thêm hậu tố `-2`, update thay thế skills, toggle active, 404 |
 | `service/infra/impl/EmailServiceImplGmailTest` | 7 | Gmail API giả bằng `HttpServer`: raw RFC 2822 + base64url, cache access token, 403 → `MailDeliveryException`, thiếu credential fail-fast, `dev-log`, SMTP được ưu tiên, SMTP 535 → `MailDeliveryException` |
-| `service/interview/impl/QuestionPoolServiceImplTest` | 5 | công thức sinh câu: tôn trọng lô 20, trần 200, không sinh khi đầy, `acquire` thoát sớm khi requested = 0 |
+| `service/interview/impl/QuestionBankServiceImplTest` | 5 | công thức sinh câu: tôn trọng lô 20, trần 200, không sinh khi đầy, `acquire` thoát sớm khi requested = 0 |
 | `service/interview/impl/InterviewReminderServiceImplTest` | 3 | FR-SCH-03: cửa sổ quét đúng 15 phút và kết thúc ở mốc 60 phút, 1 email cho mỗi bên, im lặng khi đơn đã rời SCHEDULED |
 | `service/ai/AvatarReportEvaluatorTest` | 3 | chỉ chấm lượt đã chốt, phiên rỗng vẫn có báo cáo, điểm luôn nằm trong 0..100 (không NaN) |
 | `service/document/impl/CvServiceImplTest` | 2 | GET CV kèm gợi ý vị trí; lỗi của bộ gợi ý không làm hỏng response |

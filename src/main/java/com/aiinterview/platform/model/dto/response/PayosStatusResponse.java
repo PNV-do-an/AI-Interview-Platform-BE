@@ -19,4 +19,11 @@ public class PayosStatusResponse {
     private String status;
     private Long amount;
     private String paymentLinkId;
+    /** ORDER | PLAN | TOPUP (TOPUP la giao dich nap vi cu). */
+    private String purpose;
+    /** ID don hang khi purpose = ORDER. */
+    private Long orderId;
+    /** NORMAL | ADVANCED khi purpose = PLAN. */
+    private String plan;
+    private String billingCycle;
 }

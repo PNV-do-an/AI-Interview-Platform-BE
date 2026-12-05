@@ -1,6 +1,7 @@
 package com.aiinterview.platform.service.document;
 
 import com.aiinterview.platform.model.dto.request.GeneratedCvGenerateRequest;
+import com.aiinterview.platform.model.dto.request.GeneratedCvSaveRequest;
 import com.aiinterview.platform.model.dto.response.CvTemplateResponse;
 import com.aiinterview.platform.model.dto.response.GeneratedCvResponse;
 import com.aiinterview.platform.model.entity.User;
@@ -16,6 +17,12 @@ public interface GeneratedCvService {
     GeneratedCvResponse generate(User candidate, GeneratedCvGenerateRequest request);
 
     GeneratedCvResponse generateCv(User candidate, GeneratedCvGenerateRequest request);
+
+    /** Lưu CV builder (dữ liệu form có cấu trúc). */
+    GeneratedCvResponse saveDraft(User candidate, GeneratedCvSaveRequest request);
+
+    /** Cập nhật CV builder đã lưu; kiểm tra quyền sở hữu. */
+    GeneratedCvResponse updateDraft(User candidate, Long id, GeneratedCvSaveRequest request);
 
     GeneratedCvResponse create(User candidate, GeneratedCvGenerateRequest request);
 

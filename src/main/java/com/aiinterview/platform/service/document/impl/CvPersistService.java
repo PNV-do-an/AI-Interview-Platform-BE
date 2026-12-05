@@ -35,10 +35,14 @@ public class CvPersistService {
     /**
      * Lưu kết quả AI xuống {@code user_cv}/{@code user_skill} và gắn {@code cvId}
      * vào response. Không gọi AI, không gọi recommendation.
+     *
+     * @param targetPositionId    vị trí đích user chọn trước khi upload; null = không chọn
+     * @param targetPositionTitle title tương ứng, đã validate ở lớp gọi
      */
     @Transactional
     public CvParseResponse persistParsedCv(User user, String rawText, String fileName, String filePath,
-                                           CvParseResponse parsed) {
+                                           CvParseResponse parsed, Long targetPositionId,
+                                           String targetPositionTitle) {
         UserCv cv = userCvRepository.findByUserId(user.getId())
                 .orElseGet(() -> UserCv.builder().user(user).build());
 
@@ -50,10 +54,17 @@ public class CvPersistService {
         cv.setParsedEducation(toJson(parsed.getEducation()));
         cv.setSuggestedPositions(toJson(parsed.getSuggestedPositions()));
         cv.setKnowledgeGaps(toJson(parsed.getKnowledgeGaps()));
+        if (targetPositionId != null) {
+            cv.setTargetPositionId(targetPositionId);
+            cv.setTargetPosition(targetPositionTitle);
+        }
 
         UserCv saved = userCvRepository.save(cv);
         replaceSkills(saved, parsed.getSkills());
         parsed.setCvId(saved.getId());
+        parsed.setTargetPositionId(cv.getTargetPositionId());
+        parsed.setTargetPosition(cv.getTargetPosition());
+        parsed.setTargetLevel(cv.getTargetLevel());
         return parsed;
     }
 

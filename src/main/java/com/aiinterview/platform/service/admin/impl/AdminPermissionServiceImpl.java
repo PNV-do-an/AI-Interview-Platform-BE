@@ -73,6 +73,12 @@ public class AdminPermissionServiceImpl implements AdminPermissionService {
                     "UPDATE", roles(Role.ROLE_STAFF, Role.ROLE_ADMIN),
                     "DELETE", roles(),
                     "APPROVE", roles())),
+            new ModuleDef("question-sets", "Bộ câu hỏi", false, Map.of(
+                    "VIEW", roles(Role.ROLE_ADMIN),     // QuestionSetAdminController GET list/detail/duplicates/coverage
+                    "CREATE", roles(Role.ROLE_ADMIN),   // POST /question-sets, POST /{id}/questions
+                    "UPDATE", roles(Role.ROLE_ADMIN),   // PATCH reviewStatus, PUT subtopics, merge/promote
+                    "DELETE", roles(),
+                    "APPROVE", roles(Role.ROLE_ADMIN))),
             new ModuleDef("admin-console", "Bảng điều khiển quản trị", true, Map.of(
                     "VIEW", roles(Role.ROLE_ADMIN),
                     "CREATE", roles(Role.ROLE_ADMIN),

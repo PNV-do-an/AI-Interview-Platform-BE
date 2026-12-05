@@ -12,7 +12,6 @@ import com.aiinterview.platform.model.enums.Role;
 import com.aiinterview.platform.model.repository.OrderRepository;
 import com.aiinterview.platform.model.repository.ServicePackageRepository;
 import com.aiinterview.platform.service.infra.EmailService;
-import com.aiinterview.platform.service.payment.WalletService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -33,10 +32,9 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * Order rules (Postman folder 13): a package that is no longer on sale cannot be bought, and both
- * pay and cancel are allowed only while the order is still PENDING.
- *
- * <p>Mỗi test chia 3 khối comment: <b>Arrange</b> → <b>Act</b> → <b>Assert</b>.</p>
+ * Order rules (Postman folder 13): a package that is no longer on sale cannot be bought, and cancel
+ * is allowed only while the order is still PENDING. Payment is confirmed by the gateway, so
+ * markPaidFromGateway must be idempotent.
  */
 class OrderServiceImplTest {
 
@@ -47,7 +45,6 @@ class OrderServiceImplTest {
     private OrderRepository orderRepository;
     private ServicePackageRepository servicePackageRepository;
     private EmailService emailService;
-    private WalletService walletService;
 
     private User buyer;
     private User otherBuyer;
@@ -58,8 +55,7 @@ class OrderServiceImplTest {
         orderRepository = mock(OrderRepository.class);
         servicePackageRepository = mock(ServicePackageRepository.class);
         emailService = mock(EmailService.class);
-        walletService = mock(WalletService.class);
-        service = new OrderServiceImpl(orderRepository, servicePackageRepository, emailService, walletService);
+        service = new OrderServiceImpl(orderRepository, servicePackageRepository, emailService);
 
         // 3 vai: chu don, nguoi mua khac (test quyen), staff (duoc xem moi don)
         buyer = user(20L, "candidate@example.com", "Candidate User", Role.ROLE_USER);
@@ -122,60 +118,46 @@ class OrderServiceImplTest {
     }
 
     @Test
-    @DisplayName("Thanh toan don khong ton tai tra 404")
-    void pay_unknownOrder_returnsNotFound() {
+    @DisplayName("Xac nhan thanh toan don khong ton tai tra 404")
+    void markPaid_unknownOrder_returnsNotFound() {
         // Arrange: orderId khong co trong DB
         when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.empty());
 
         // Act & Assert: 404
-        assertThatThrownBy(() -> service.pay(buyer, ORDER_ID))
+        assertThatThrownBy(() -> service.markPaidFromGateway(ORDER_ID))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessage("Không tìm thấy đơn hàng");
     }
 
     @Test
-    @DisplayName("Thanh toan don cua nguoi khac bi chan 400")
-    void pay_orderOfAnotherBuyer_returnsBadRequest() {
-        // Arrange: don thuoc buyer, nguoi goi la otherBuyer
-        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order(buyer, OrderStatus.PENDING)));
-
-        // Act & Assert: chi chu don duoc thanh toan
-        assertThatThrownBy(() -> service.pay(otherBuyer, ORDER_ID))
-                .isInstanceOf(BadRequestException.class)
-                .hasMessage("Bạn không phải chủ sở hữu đơn hàng này");
-
-        // Assert: chan truoc khi gui mail
-        verifyNoInteractions(emailService);
-    }
-
-    @Test
-    @DisplayName("Chi don PENDING moi thanh toan duoc")
-    void pay_paidOrder_returnsBadRequest() {
-        // Arrange: don da PAID
+    @DisplayName("Xac nhan lai don da PAID la idempotent, khong gui mail lan hai")
+    void markPaid_paidOrder_isIdempotent() {
+        // Arrange: don da PAID (webhook/return co the goi lai)
         when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order(buyer, OrderStatus.PAID)));
 
-        // Act & Assert: chan thanh toan lap (tranh tru tien 2 lan)
-        assertThatThrownBy(() -> service.pay(buyer, ORDER_ID))
-                .isInstanceOf(BadRequestException.class)
-                .hasMessage("Chỉ đơn hàng ở trạng thái chờ thanh toán mới có thể thanh toán");
+        // Act
+        OrderResponse response = service.markPaidFromGateway(ORDER_ID);
 
-        // Assert: khong gui mail
+        // Assert: van PAID va khong gui mail trung
+        assertThat(response.getStatus()).isEqualTo(OrderStatus.PAID);
         verifyNoInteractions(emailService);
+        verify(orderRepository, never()).save(any(Order.class));
     }
 
     @Test
-    @DisplayName("Thanh toan thanh cong ghi PAID, moc paidAt va gui mail xac nhan")
-    void pay_pendingOrder_marksPaidAndSendsEmail() {
-        // Arrange: don PENDING cua chinh buyer
+    @DisplayName("Xac nhan thanh toan don PENDING: ghi PAID, moc paidAt va gui mail")
+    void markPaid_pendingOrder_marksPaidAndSendsEmail() {
+        // Arrange: don PENDING cua buyer
         Order order = order(buyer, OrderStatus.PENDING);
         when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
 
         // Act
-        OrderResponse response = service.pay(buyer, ORDER_ID);
+        OrderResponse response = service.markPaidFromGateway(ORDER_ID);
 
         // Assert: chuyen PAID va ghi moc thanh toan
         assertThat(response.getStatus()).isEqualTo(OrderStatus.PAID);
         assertThat(response.getPaidAt()).isNotNull();
+        assertThat(response.getPaymentMethod()).isEqualTo("PAYOS");
 
         // Assert: mail xac nhan gui dung nguoi, dung goi, dung so tien va dung ma don
         verify(emailService).sendOrderConfirmationEmail(
@@ -273,20 +255,19 @@ class OrderServiceImplTest {
     }
 
     @Test
-    @DisplayName("Mail hong van khong lam rollback giao dich da PAID")
-    void pay_emailFailure_propagatesAfterPersistingPaidStatus() {
+    @DisplayName("Mail hong van giu trang thai PAID vi tien da duoc cong thanh toan thu")
+    void markPaid_emailFailure_keepsPaidStatus() {
         // Arrange: SMTP chet trong luc gui mail xac nhan
         Order order = order(buyer, OrderStatus.PENDING);
         when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
         doThrow(new IllegalStateException("smtp down"))
                 .when(emailService).sendOrderConfirmationEmail(any(), any(), any(), any(), any());
 
-        // Act & Assert: loi duoc nem ra ngoai (transaction rollback theo RuntimeException)
-        assertThatThrownBy(() -> service.pay(buyer, ORDER_ID))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage("smtp down");
+        // Act: khong nem loi ra ngoai
+        OrderResponse response = service.markPaidFromGateway(ORDER_ID);
 
-        // Assert: van bat duoc lenh save voi status PAID — tuc thu tu luu -> gui mail duoc giu nguyen
+        // Assert: van PAID va da luu
+        assertThat(response.getStatus()).isEqualTo(OrderStatus.PAID);
         ArgumentCaptor<Order> saved = ArgumentCaptor.forClass(Order.class);
         verify(orderRepository).save(saved.capture());
         assertThat(saved.getValue().getStatus()).isEqualTo(OrderStatus.PAID);

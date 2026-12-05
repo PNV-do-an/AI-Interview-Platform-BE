@@ -25,4 +25,20 @@ public class AnswerEvaluationResponse {
 
     @Builder.Default
     private List<String> improvements = new ArrayList<>();
+
+    // Điểm theo từng tiêu chí của rubric: FE hiển thị được cấu trúc câu trả lời
+    // (định nghĩa / đúng trọng tâm / đủ ý / chiều sâu) thay vì một con số tổng.
+    @Builder.Default
+    private List<Criterion> criteria = new ArrayList<>();
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class Criterion {
+        private String name;
+        private Double score;
+        private Double maxScore;
+        private String comment;
+    }
 }

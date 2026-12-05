@@ -151,6 +151,8 @@ class PayosServiceImplTest {
         PayosServiceImpl service = new PayosServiceImpl(
                 txnRepository,
                 mock(WalletService.class),
+                mock(com.aiinterview.platform.service.commerce.OrderService.class),
+                mock(com.aiinterview.platform.model.repository.OrderRepository.class),
                 mock(UserRepository.class),
                 new ObjectMapper(),
                 new RestTemplateBuilder(),
@@ -176,6 +178,8 @@ class PayosServiceImplTest {
         return new PayosServiceImpl(
                 mock(PayosTransactionRepository.class),
                 mock(WalletService.class),
+                mock(com.aiinterview.platform.service.commerce.OrderService.class),
+                mock(com.aiinterview.platform.model.repository.OrderRepository.class),
                 mock(UserRepository.class),
                 new ObjectMapper(),
                 new RestTemplateBuilder(),

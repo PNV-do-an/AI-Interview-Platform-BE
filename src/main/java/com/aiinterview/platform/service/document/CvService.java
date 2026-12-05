@@ -11,16 +11,15 @@ import java.util.List;
 public interface CvService {
 
     /**
-     * Trả kèm số liệu credit để controller gắn header; {@code value} giữ nguyên
-     * {@link CvParseResponse} như cũ nên body API không đổi (AC-SETTLE-03).
+     * @param targetPositionId vị trí đích user chọn trước khi upload; null = không chọn (client cũ)
      */
-    AiExecutionResult<CvParseResponse> uploadCv(MultipartFile file, User user);
+    AiExecutionResult<CvParseResponse> uploadCv(MultipartFile file, User user, Long targetPositionId);
 
-    AiExecutionResult<CvParseResponse> parseCvText(String cvText, User user);
+    AiExecutionResult<CvParseResponse> parseCvText(String cvText, User user, Long targetPositionId);
 
     CvParseResponse getCv(Long userId);
 
-    CvParseResponse setPosition(Long userId, String position, String level);
+    CvParseResponse setPosition(Long userId, Long positionId, String position, String level);
 
     List<SkillResponse> getCvSkills(Long userId);
 }

@@ -4,10 +4,13 @@ import com.aiinterview.platform.common.AiCreditHeaders;
 import com.aiinterview.platform.common.exception.BadRequestException;
 import com.aiinterview.platform.common.exception.ResourceNotFoundException;
 import com.aiinterview.platform.model.dto.response.CvParseResponse;
+import com.aiinterview.platform.model.dto.response.PositionRecommendationResponse;
 import com.aiinterview.platform.model.dto.response.SkillResponse;
+import com.aiinterview.platform.model.entity.PositionCatalog;
 import com.aiinterview.platform.model.entity.User;
 import com.aiinterview.platform.model.entity.UserCv;
 import com.aiinterview.platform.model.entity.UserSkill;
+import com.aiinterview.platform.model.repository.PositionCatalogRepository;
 import com.aiinterview.platform.model.repository.UserCvRepository;
 import com.aiinterview.platform.model.repository.UserSkillRepository;
 import com.aiinterview.platform.service.ai.credit.AiExecutionTemplate;
@@ -46,24 +49,37 @@ public class CvServiceImpl implements CvService {
 
     private static final long MAX_FILE_SIZE = 10L * 1024 * 1024;
     private static final int RECOMMENDATION_LIMIT = 5;
+    private static final String POSITION_MISMATCH = "POSITION_MISMATCH";
+    private static final String LEVEL_UP = "LEVEL_UP";
 
     private final UserCvRepository userCvRepository;
     private final UserSkillRepository userSkillRepository;
     private final CvPersistService cvPersistService;
     private final AiExecutionTemplate aiExecutionTemplate;
     private final PositionRecommendationService positionRecommendationService;
+    private final PositionCatalogRepository positionCatalogRepository;
     private final ObjectMapper objectMapper;
 
     @Value("${storage.cv-upload-dir:./uploads/cv}")
     private String cvUploadDir;
 
     /**
-     * Không đặt {@code @Transactional}: validate đọc file → giữ chỗ → gọi AI → settle
-     * phải chạy ngoài transaction (AC-RESERVE-05 / INV-7). Chỉ {@link CvPersistService}
-     * mở transaction cho bước ghi DB.
+     * Lệch tối thiểu (điểm phần trăm) giữa vị trí đích và gợi ý tốt nhất để cảnh báo
+     * POSITION_MISMATCH. Có giá trị mặc định để test đơn vị (tạo bằng constructor) vẫn chạy đúng.
+     */
+    @Value("${app.cv.position-mismatch-min-gap:20}")
+    private int positionMismatchMinGap = 20;
+
+    /**
+     * Không đặt {@code @Transactional}: validate đọc file → resolve vị trí đích → giữ chỗ
+     * → gọi AI → settle phải chạy ngoài transaction (AC-RESERVE-05 / INV-7). Chỉ
+     * {@link CvPersistService} mở transaction cho bước ghi DB.
      */
     @Override
-    public AiExecutionResult<CvParseResponse> uploadCv(MultipartFile file, User user) {
+    public AiExecutionResult<CvParseResponse> uploadCv(MultipartFile file, User user, Long targetPositionId) {
+        // Validate trước khi gọi AI: sai id thì fail ngay, không tốn token và không lưu CV
+        String targetPositionTitle = resolveTargetPosition(targetPositionId);
+
         String contentType = resolveContentType(file);
         if (contentType == null) {
             throw new BadRequestException("Chỉ hỗ trợ file PDF hoặc text (.pdf/.txt)");
@@ -86,7 +102,8 @@ public class CvServiceImpl implements CvService {
                     parsed -> {
                         parsed.setFileName(fileName);
                         return attachRecommendations(
-                                cvPersistService.persistParsedCv(user, rawText, fileName, storageDir(), parsed),
+                                cvPersistService.persistParsedCv(user, rawText, fileName, storageDir(),
+                                        parsed, targetPositionId, targetPositionTitle),
                                 user.getId());
                     });
         } catch (RuntimeException e) {
@@ -96,15 +113,17 @@ public class CvServiceImpl implements CvService {
     }
 
     @Override
-    public AiExecutionResult<CvParseResponse> parseCvText(String cvText, User user) {
+    public AiExecutionResult<CvParseResponse> parseCvText(String cvText, User user, Long targetPositionId) {
         if (cvText == null || cvText.isBlank()) {
             throw new BadRequestException("CV text không được để trống");
         }
+        String targetPositionTitle = resolveTargetPosition(targetPositionId);
         return aiExecutionTemplate.execute(
                 ScanCvTextHandler.FEATURE_CODE, cvText,
                 AiCreditHeaders.currentRequestId(), AiCreditHeaders.currentIdempotencyKey(),
                 parsed -> attachRecommendations(
-                        cvPersistService.persistParsedCv(user, cvText, null, null, parsed),
+                        cvPersistService.persistParsedCv(user, cvText, null, null, parsed,
+                                targetPositionId, targetPositionTitle),
                         user.getId()));
     }
 
@@ -118,11 +137,17 @@ public class CvServiceImpl implements CvService {
 
     @Override
     @Transactional
-    public CvParseResponse setPosition(Long userId, String position, String level) {
+    public CvParseResponse setPosition(Long userId, Long positionId, String position, String level) {
         UserCv cv = userCvRepository.findByUserId(userId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Chưa có CV nào. Hãy upload hoặc parse CV trước khi chọn vị trí"));
-        cv.setTargetPosition(position);
+        if (positionId != null) {
+            PositionCatalog catalog = findActivePosition(positionId);
+            cv.setTargetPositionId(catalog.getId());
+            cv.setTargetPosition(catalog.getTitle());
+        } else {
+            cv.setTargetPosition(position);
+        }
         cv.setTargetLevel(level);
         return attachRecommendations(toResponse(userCvRepository.save(cv)), userId);
     }
@@ -152,7 +177,59 @@ public class CvServiceImpl implements CvService {
         } catch (RuntimeException e) {
             log.warn("Không tính được gợi ý vị trí cho user {}: {}", userId, e.getMessage());
         }
+        attachTargetPosition(response, userId);
         return response;
+    }
+
+    /**
+     * Vị trí đích là "luồng chính": luôn trả breakdown của nó (kể cả khi bị bộ lọc matched > 0
+     * loại khỏi recommendedPositions) và gắn cảnh báo POSITION_MISMATCH khi nó kém hơn hẳn
+     * gợi ý tốt nhất, LEVEL_UP khi cấp bậc của nó cao hơn cấp bậc mục tiêu của người dùng.
+     * Không chặn người dùng, và không làm hỏng response nếu tính lỗi.
+     */
+    private void attachTargetPosition(CvParseResponse response, Long userId) {
+        Long targetPositionId = response.getTargetPositionId();
+        if (targetPositionId == null) {
+            return;
+        }
+        PositionRecommendationResponse target;
+        try {
+            target = positionRecommendationService.matchPosition(userId, targetPositionId);
+        } catch (RuntimeException e) {
+            log.warn("Không tính được điểm vị trí đích {} của user {}: {}",
+                    targetPositionId, userId, e.getMessage());
+            return;
+        }
+        response.setTargetPositionMatch(target);
+
+        // Cảnh báo độc lập với xếp hạng: vị trí đích đòi cấp bậc cao hơn cấp bậc người dùng chọn,
+        // nên vẫn bắn kể cả khi danh sách gợi ý rỗng.
+        Integer levelGap = target.getLevelGap();
+        if (levelGap != null && levelGap > 0) {
+            response.getWarnings().add(LEVEL_UP);
+        }
+
+        List<PositionRecommendationResponse> ranked = response.getRecommendedPositions();
+        if (ranked == null || ranked.isEmpty()) {
+            return;
+        }
+        PositionRecommendationResponse best = ranked.get(0);
+        if (best.getPositionId().equals(target.getPositionId())) {
+            return;
+        }
+        if (best.getMatchPercentage() - target.getMatchPercentage() >= positionMismatchMinGap) {
+            response.getWarnings().add(POSITION_MISMATCH);
+        }
+    }
+
+    /** Trả về title của vị trí đích, ném 404 nếu id không tồn tại hoặc vị trí đã bị ẩn. */
+    private String resolveTargetPosition(Long targetPositionId) {
+        return targetPositionId == null ? null : findActivePosition(targetPositionId).getTitle();
+    }
+
+    private PositionCatalog findActivePosition(Long positionId) {
+        return positionCatalogRepository.findByIdAndActiveTrue(positionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vị trí không tồn tại"));
     }
 
     private CvParseResponse toResponse(UserCv cv) {
@@ -165,6 +242,7 @@ public class CvServiceImpl implements CvService {
                 .suggestedPositions(readList(cv.getSuggestedPositions(), new TypeReference<>() {}))
                 .knowledgeGaps(readList(cv.getKnowledgeGaps(), new TypeReference<>() {}))
                 .targetPosition(cv.getTargetPosition())
+                .targetPositionId(cv.getTargetPositionId())
                 .targetLevel(cv.getTargetLevel())
                 .build();
     }

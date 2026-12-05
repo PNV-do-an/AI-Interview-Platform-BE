@@ -93,9 +93,11 @@ class TwoFactorIntegrationTest {
     void setUp() {
         // Arrange dùng chung: dọn sạch dữ liệu các test trước để đếm rate-limit không bị lẫn
         recoveryCodeRepository.deleteAll();
-        userRepository.deleteAll();
+        // user_session / login_attempts tham chiếu users(id) nên phải xoá trước.
+        jdbcTemplate.update("delete from user_session");
         jdbcTemplate.update("delete from login_attempts");
         jdbcTemplate.update("delete from admin_audit_log");
+        userRepository.deleteAll();
 
         // Tạo sẵn 1 user thường và 1 admin, mật khẩu đã băm bằng đúng PasswordEncoder của app
         member = userRepository.save(User.builder()
