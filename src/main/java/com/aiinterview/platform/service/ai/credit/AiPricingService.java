@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Resolve bảng giá, ước tính giữ chỗ, tính chi phí provider/billed và snapshot đơn giá.
@@ -46,6 +47,8 @@ public class AiPricingService {
     private final AiPriceRepository priceRepository;
     private final ObjectMapper objectMapper;
     private final AiCreditProperties properties;
+    private final Map<String, CachedPrice> priceCache = new ConcurrentHashMap<>();
+    private static final long CACHE_TTL_MILLIS = 60_000L;
 
 
     /** Legacy callers default to metered AI; internal operations use fixed billing. */
@@ -73,7 +76,7 @@ public class AiPricingService {
 
     /** Xoá cache giá (dùng cho test và cho admin invalidate ở mốc sau). */
     public void clearCache() {
-        // Compatibility hook: prices are resolved at the requested effective instant.
+        priceCache.clear();
     }
 
     /**
@@ -251,6 +254,7 @@ public class AiPricingService {
         if (AiResolvedPrice.BILLING_FIXED.equals(config.getBillingType())) {
             String key = config.getPriceKey() == null || config.getPriceKey().isBlank()
                     ? config.getFeatureCode() : config.getPriceKey();
+            if (key.startsWith("FIXED:")) key = key.substring("FIXED:".length());
             AiPrice fixed = requiredPrice(INTERNAL_PROVIDER, key, UNIT_FIXED_REQUEST, at);
             result.fixedMicro(fixed.getPriceMicroPerUnit()).fixedPriceId(fixed.getId())
                     .fixedEffectiveFrom(fixed.getEffectiveFrom());
@@ -276,16 +280,27 @@ public class AiPricingService {
     }
 
     private AiPrice requiredPrice(String provider, String model, String unit, Instant at) {
-        AiPrice row = priceRepository
-                .findFirstByProviderAndModelAndUnitAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
-                        provider, model, unit, at)
-                .orElseThrow(() -> new AiPriceNotConfiguredException(
-                        "Missing price: " + provider + "/" + model + "/" + unit));
+        String cacheKey = provider + "|" + model + "|" + unit;
+        long now = System.currentTimeMillis();
+        CachedPrice cached = priceCache.get(cacheKey);
+        AiPrice row;
+        if (cached != null && now - cached.loadedAt() <= CACHE_TTL_MILLIS) {
+            row = cached.price();
+        } else {
+            row = priceRepository
+                    .findFirstByProviderAndModelAndUnitAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
+                            provider, model, unit, at)
+                    .orElseThrow(() -> new AiPriceNotConfiguredException(
+                            "Missing price: " + provider + "/" + model + "/" + unit));
+            priceCache.put(cacheKey, new CachedPrice(row, now));
+        }
         if (row.getPriceMicroPerUnit() == null || row.getPriceMicroPerUnit() < 0) {
             throw new AiPriceNotConfiguredException("Invalid price: " + provider + "/" + model + "/" + unit);
         }
         return row;
     }
+
+    private record CachedPrice(AiPrice price, long loadedAt) {}
 
     private static long utf8Length(String value) {
         return value == null ? 0L : value.getBytes(StandardCharsets.UTF_8).length;

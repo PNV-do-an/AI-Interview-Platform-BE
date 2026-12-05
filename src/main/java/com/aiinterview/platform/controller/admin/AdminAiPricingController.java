@@ -41,7 +41,9 @@ public class AdminAiPricingController {
     @PostMapping
     public ResponseEntity<ApiResponse<AiPrice>> create(@RequestBody Map<String, Object> body) {
         AiPrice price = fromBody(body, new AiPrice());
-        return ResponseEntity.ok(ApiResponse.success("Đã tạo giá AI", priceRepository.save(price)));
+        AiPrice saved = priceRepository.save(price);
+        pricingService.clearCache();
+        return ResponseEntity.ok(ApiResponse.success("Đã tạo giá AI", saved));
     }
 
     @PutMapping("/{id}")

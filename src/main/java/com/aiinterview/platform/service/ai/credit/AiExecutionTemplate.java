@@ -276,22 +276,20 @@ public class AiExecutionTemplate {
                 long balanceAfterMicro = -1L;
                 if (reserved) {
                     // Chỉ 1 bút toán settle cho cả request, tính theo usage của attempt thắng.
+                    String responsePayload;
+                    try {
+                        responsePayload = objectMapper.writeValueAsString(response);
+                    } catch (Exception e) {
+                        throw new IllegalStateException("Could not serialize AI replay result", e);
+                    }
                     AiSettleResult settled = creditLedgerService.settle(reqId, billed, providerCostTotal,
-                            priceSnapshot);
+                            priceSnapshot, responsePayload);
                     chargedMicro = settled.getBilledMicro();
                     balanceAfterMicro = settled.getBalanceAfterMicro();
                     log.info("ai.settle.done requestId={} userId={} featureCode={} billedMicro={} "
                                     + "providerCostMicro={} balanceAfterMicro={}",
                             reqId, userKey, featureCode, chargedMicro, providerCostTotal,
                             settled.getBalanceAfterMicro());
-                }
-
-                if (reserved && idempotencyKey != null && !idempotencyKey.isBlank()) {
-                    try {
-                        creditLedgerService.storeResponsePayload(reqId, objectMapper.writeValueAsString(response));
-                    } catch (Exception e) {
-                        log.error("ai.replay_persist.failed requestId={} featureCode={}", reqId, featureCode, e);
-                    }
                 }
 
                 return AiExecutionResult.<T>builder()
@@ -344,6 +342,7 @@ public class AiExecutionTemplate {
                 // System prompt giữ nguyên giữa các attempt và không chứa dữ liệu người dùng.
                 .systemPrompt(systemPrompt)
                 .userPrompt(userPrompt)
+                .provider(config.getProvider())
                 // Model/limit chỉ lấy từ cấu hình server, client không ghi đè được (INV-8).
                 .model(config.getModel())
                 .maxOutputTokens(config.getMaxOutputTokens())

@@ -287,6 +287,12 @@ public class CreditLedgerService {
      */
     @Transactional
     public AiSettleResult settle(String requestId, long billedMicro, long providerCostMicro, String priceSnapshot) {
+        return settle(requestId, billedMicro, providerCostMicro, priceSnapshot, null);
+    }
+
+    @Transactional
+    public AiSettleResult settle(String requestId, long billedMicro, long providerCostMicro,
+                                 String priceSnapshot, String responsePayload) {
         Optional<AiCreditTx> reserveOpt = txRepository.findReservationForUpdate(requestId);
         if (reserveOpt.isEmpty()) {
             throw new IllegalStateException("Không tìm thấy reservation cho requestId=" + requestId);
@@ -331,9 +337,11 @@ public class CreditLedgerService {
         balance.setBalanceMicro(newBalance);
         balanceRepository.save(balance);
 
-        if (period != null && charged > 0) {
-            period.setGrantUsedMicro(nz(period.getGrantUsedMicro()) + chargedFromGrant);
-            period.setPaidUsedMicro(nz(period.getPaidUsedMicro()) + chargedFromPaid);
+        if (period != null) {
+            if (charged > 0) {
+                period.setGrantUsedMicro(nz(period.getGrantUsedMicro()) + chargedFromGrant);
+                period.setPaidUsedMicro(nz(period.getPaidUsedMicro()) + chargedFromPaid);
+            }
             period.setGrantHeldMicro(Math.max(0L, nz(period.getGrantHeldMicro()) - reservedGrant));
             period.setPaidHeldMicro(Math.max(0L, nz(period.getPaidHeldMicro()) - reservedPaid));
             periodRepository.save(period);
@@ -343,6 +351,7 @@ public class CreditLedgerService {
         reserve.setRequestedBilledMicro(charged);
         reserve.setProviderCostMicro(providerCostMicro);
         reserve.setBalanceAfterMicro(newBalance);
+        reserve.setResponsePayload(responsePayload);
         txRepository.save(reserve);
 
         long netAmount = refund > 0 ? refund : -extraDeducted;
