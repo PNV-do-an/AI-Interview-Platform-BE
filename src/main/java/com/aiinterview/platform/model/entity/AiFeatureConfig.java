@@ -50,6 +50,11 @@ public class AiFeatureConfig {
     @Builder.Default
     private String billingMode = "SHADOW";
 
+    /** Pricing strategy, independent of rollout/enforcement billingMode. */
+    @Column(name = "billing_type", length = 16, nullable = false)
+    @Builder.Default
+    private String billingType = "METERED";
+
     @Column(nullable = false)
     @Builder.Default
     private boolean enabled = true;

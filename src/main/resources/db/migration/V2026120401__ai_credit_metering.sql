@@ -1,8 +1,9 @@
--- V12: AI credit metering (nền tảng).
+-- V2026120401: AI credit metering (base schema).
 --
--- CHẠY TAY: spring.flyway.enabled=false và hibernate.ddl-auto=update, nên script này
--- KHÔNG tự chạy. Entity tương ứng đã được khai báo để app tự sinh schema khớp; script
--- dùng cho DB mới/đối soát hoặc khi cần seed dữ liệu cấu hình.
+-- This branch currently disables Flyway and uses Hibernate ddl-auto=update.
+-- Integration must retain origin/dev's Flyway migration chain before enabling
+-- Flyway and ddl-auto=validate. This version avoids dev/JD numeric collisions.
+-- Phase 2 additions belong in V2026120402, after this existing-fields baseline.
 --
 -- Đơn vị: micro-credit (µc), 1 credit = 1_000_000 µc. Mọi số tiền là BIGINT nguyên.
 -- Giá seed dưới đây là GIÁ TẠM để chạy shadow mode, admin sẽ chỉnh ở mốc sau.
@@ -21,6 +22,7 @@ CREATE TABLE IF NOT EXISTS ai_feature_config (
     temperature DOUBLE NULL,
     chargeable BIT(1) NOT NULL DEFAULT b'0',
     billing_mode VARCHAR(16) NOT NULL DEFAULT 'SHADOW',
+    billing_type VARCHAR(16) NOT NULL DEFAULT 'METERED',
     enabled BIT(1) NOT NULL DEFAULT b'1',
     price_key VARCHAR(80) NULL,
     config_version INT NULL DEFAULT 1,
@@ -87,6 +89,12 @@ CREATE TABLE IF NOT EXISTS ai_credit_tx (
     expires_at DATETIME(6) NULL,
     user_id BIGINT NOT NULL,
     feature_code VARCHAR(60) NULL,
+    period VARCHAR(7) NULL,
+    grant_reserved_micro BIGINT NOT NULL DEFAULT 0,
+    paid_reserved_micro BIGINT NOT NULL DEFAULT 0,
+    shortfall_micro BIGINT NOT NULL DEFAULT 0,
+    requested_billed_micro BIGINT NULL,
+    provider_cost_micro BIGINT NULL,
     created_at DATETIME(6) NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uk_ai_credit_tx_request_entry (request_id, entry_type),
@@ -131,17 +139,21 @@ CREATE TABLE IF NOT EXISTS ai_usage_log (
 -- ---------------------------------------------------------------------------
 INSERT INTO ai_feature_config
     (feature_code, provider, model, system_prompt, max_output_tokens, max_input_tokens,
-     max_attempts, temperature, chargeable, billing_mode, enabled, price_key, config_version, updated_at)
+    max_attempts, temperature, chargeable, billing_mode, billing_type, enabled, price_key, config_version, updated_at)
 VALUES
-    ('SCAN_CV_UPLOAD',          'openai', 'gpt-4o-mini', NULL, 2048, 32000, 2, 0.3, b'1', 'SHADOW', b'1', 'FIXED:SCAN_CV_UPLOAD',          1, NOW(6)),
-    ('SCAN_CV_TEXT',            'openai', 'gpt-4o-mini', NULL, 2048, 32000, 2, 0.3, b'1', 'SHADOW', b'1', 'FIXED:SCAN_CV_TEXT',            1, NOW(6)),
-    ('EXTRACT_JD_SKILLS',       'openai', 'gpt-4o-mini', NULL, 2048, 32000, 2, 0.3, b'0', 'SHADOW', b'1', 'FIXED:EXTRACT_JD_SKILLS',       1, NOW(6)),
-    ('STUDY_GENERATE_QUESTIONS','openai', 'gpt-4o-mini', NULL, 2048, 32000, 2, 0.3, b'1', 'SHADOW', b'1', 'FIXED:STUDY_GENERATE_QUESTIONS',1, NOW(6)),
-    ('STUDY_EVAL_ANSWER',       'openai', 'gpt-4o-mini', NULL, 2048, 32000, 2, 0.3, b'1', 'SHADOW', b'1', 'FIXED:STUDY_EVAL_ANSWER',       1, NOW(6)),
-    ('AI_INTERVIEW_QUESTION',   'openai', 'gpt-4o-mini', NULL, 2048, 32000, 2, 0.3, b'1', 'SHADOW', b'1', 'FIXED:AI_INTERVIEW_QUESTION',   1, NOW(6)),
-    ('AI_INTERVIEW_EVALUATE',   'openai', 'gpt-4o-mini', NULL, 2048, 32000, 2, 0.3, b'1', 'SHADOW', b'1', 'FIXED:AI_INTERVIEW_EVALUATE',   1, NOW(6)),
-    ('AI_INTERVIEW_TRANSCRIBE', 'openai', 'whisper-1',    NULL, 2048, 32000, 2, 0.3, b'1', 'SHADOW', b'1', 'FIXED:AI_INTERVIEW_TRANSCRIBE', 1, NOW(6))
+    ('SCAN_CV_UPLOAD',          'openai', 'gpt-4o-mini', NULL, 2048, 32000, 2, 0.3, b'1', 'SHADOW', 'METERED', b'1', 'FIXED:SCAN_CV_UPLOAD',          1, NOW(6)),
+    ('SCAN_CV_TEXT',            'openai', 'gpt-4o-mini', NULL, 2048, 32000, 2, 0.3, b'1', 'SHADOW', 'METERED', b'1', 'FIXED:SCAN_CV_TEXT',            1, NOW(6)),
+    ('EXTRACT_JD_SKILLS',       'openai', 'gpt-4o-mini', NULL, 2048, 32000, 2, 0.3, b'0', 'SHADOW', 'METERED', b'1', 'FIXED:EXTRACT_JD_SKILLS',       1, NOW(6)),
+    ('STUDY_GENERATE_QUESTIONS','openai', 'gpt-4o-mini', NULL, 2048, 32000, 2, 0.3, b'1', 'SHADOW', 'METERED', b'1', 'FIXED:STUDY_GENERATE_QUESTIONS',1, NOW(6)),
+    ('STUDY_EVAL_ANSWER',       'openai', 'gpt-4o-mini', NULL, 2048, 32000, 2, 0.3, b'1', 'SHADOW', 'METERED', b'1', 'FIXED:STUDY_EVAL_ANSWER',       1, NOW(6)),
+    ('AI_INTERVIEW_QUESTION',   'openai', 'gpt-4o-mini', NULL, 2048, 32000, 2, 0.3, b'1', 'SHADOW', 'METERED', b'1', 'FIXED:AI_INTERVIEW_QUESTION',   1, NOW(6)),
+    ('AI_INTERVIEW_EVALUATE',   'openai', 'gpt-4o-mini', NULL, 2048, 32000, 2, 0.3, b'1', 'SHADOW', 'METERED', b'1', 'FIXED:AI_INTERVIEW_EVALUATE',   1, NOW(6)),
+    ('AI_INTERVIEW_TRANSCRIBE', 'openai', 'whisper-1',    NULL, 2048, 32000, 2, 0.3, b'1', 'SHADOW', 'METERED', b'1', 'FIXED:AI_INTERVIEW_TRANSCRIBE', 1, NOW(6))
 ON DUPLICATE KEY UPDATE feature_code = VALUES(feature_code);
+
+UPDATE ai_feature_config
+SET billing_type = 'FIXED'
+WHERE feature_code = 'AI_INTERVIEW_TRANSCRIBE';
 
 -- ---------------------------------------------------------------------------
 -- 5b. System prompt cho 3 feature đã chuyển sang khung credit (MỐC 2b).

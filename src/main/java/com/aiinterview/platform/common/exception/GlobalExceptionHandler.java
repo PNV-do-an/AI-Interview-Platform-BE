@@ -317,4 +317,16 @@ public class GlobalExceptionHandler {
                 new HashMap<>());
         return ResponseEntity.status(500).body(error);
     }
+
+    @ExceptionHandler(AiRequestConflictException.class)
+    public ResponseEntity<?> handleAiRequestConflict(AiRequestConflictException ex, HttpServletRequest request) {
+        return ResponseEntity.status(ex.getStatus()).body(error(ex.getStatus(), ex.getMessage(), request,
+                aiErrorDetails(ex.getCode(), null, request)));
+    }
+
+    @ExceptionHandler(UseCreditDeprecatedException.class)
+    public ResponseEntity<?> handleUseCreditDeprecated(UseCreditDeprecatedException ex, HttpServletRequest request) {
+        return ResponseEntity.status(400).body(error(400, ex.getMessage(), request,
+                aiErrorDetails(UseCreditDeprecatedException.CODE, null, request)));
+    }
 }
