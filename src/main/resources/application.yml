@@ -24,6 +24,8 @@ spring:
     enabled: true
     # DB dev hiện có schema do ddl-auto dựng sẵn đủ cho V1..V10, nên baseline ở 10 để flyway không
     # chạy lại chúng trên schema đã tồn tại, rồi áp V11 + V12. DB trắng thì baseline không kích hoạt.
+    # FlywayConfig chuẩn bị sẵn flyway_schema_history bằng DDL thường trước khi baseline, vì một số
+    # MySQL-compatible engine (Vitess/PlanetScale, TiDB...) không hỗ trợ CREATE TABLE ... AS SELECT.
     baseline-on-migrate: true
     baseline-version: 10
   # SMTP: đường gửi mail chính (Gmail App Password). Bật bằng cách đặt MAIL_USERNAME +
