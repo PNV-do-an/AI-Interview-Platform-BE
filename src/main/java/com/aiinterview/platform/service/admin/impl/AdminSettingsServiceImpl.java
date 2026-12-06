@@ -4,6 +4,7 @@ import com.aiinterview.platform.common.exception.SettingsValidationException;
 import com.aiinterview.platform.config.AIConfig;
 import com.aiinterview.platform.model.dto.response.AdminSettingsResponse;
 import com.aiinterview.platform.model.dto.response.AiHealthResponse;
+import com.aiinterview.platform.model.dto.response.PublicSettingsResponse;
 import com.aiinterview.platform.model.dto.response.SettingsLogoResponse;
 import com.aiinterview.platform.model.entity.AdminAuditLog;
 import com.aiinterview.platform.model.entity.SystemSetting;
@@ -193,6 +194,22 @@ public class AdminSettingsServiceImpl implements AdminSettingsService {
                     .succeeded(true)
                     .build());
         });
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PublicSettingsResponse getPublicSettings() {
+        Map<String, String> stored = loadStoredValues();
+        String logoUrl = settingRepository.findBySettingKey(LOGO_KEY)
+                .map(SystemSetting::getSettingValue)
+                .filter(v -> v != null && !v.isBlank())
+                .orElse(null);
+        return PublicSettingsResponse.builder()
+                .platformName(text(stored, SettingDefinition.GENERAL_PLATFORM_NAME))
+                .defaultLanguage(text(stored, SettingDefinition.GENERAL_DEFAULT_LANGUAGE))
+                .timezone(text(stored, SettingDefinition.GENERAL_TIMEZONE))
+                .logoUrl(logoUrl)
+                .build();
     }
 
     // ── AI health ───────────────────────────────────────────────────────────

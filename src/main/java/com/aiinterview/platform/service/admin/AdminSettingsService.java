@@ -24,4 +24,7 @@ public interface AdminSettingsService {
     void deleteLogo();
 
     AiHealthResponse getAiHealth();
+
+    /** Public (no-auth) branding/localization settings for client bootstrap. */
+    com.aiinterview.platform.model.dto.response.PublicSettingsResponse getPublicSettings();
 }
