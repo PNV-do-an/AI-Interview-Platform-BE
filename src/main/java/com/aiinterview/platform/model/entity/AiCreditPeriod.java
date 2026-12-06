@@ -80,5 +80,8 @@ public class AiCreditPeriod {
         if (grantedMicro == null) grantedMicro = 0L;
         if (grantUsedMicro == null) grantUsedMicro = 0L;
         if (paidUsedMicro == null) paidUsedMicro = 0L;
+        if (grantHeldMicro == null) grantHeldMicro = 0L;
+        if (paidHeldMicro == null) paidHeldMicro = 0L;
+        if (grantExpiredMicro == null) grantExpiredMicro = 0L;
     }
 }
