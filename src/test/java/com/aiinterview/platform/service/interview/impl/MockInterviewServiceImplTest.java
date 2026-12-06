@@ -1,8 +1,10 @@
 package com.aiinterview.platform.service.interview.impl;
 
+import com.aiinterview.platform.common.exception.AiFeatureDisabledException;
 import com.aiinterview.platform.common.exception.BadRequestException;
 import com.aiinterview.platform.model.dto.request.PrepareInterviewRequest;
 import com.aiinterview.platform.model.dto.request.StartInterviewRequest;
+import com.aiinterview.platform.model.dto.response.InterviewRuntimeConfigResponse;
 import com.aiinterview.platform.model.dto.response.InterviewSeedPlanResponse;
 import com.aiinterview.platform.model.dto.response.InterviewSessionResponse;
 import com.aiinterview.platform.model.dto.response.QuizQuestionResponse;
@@ -15,9 +17,11 @@ import com.aiinterview.platform.model.repository.InterviewAnswerRepository;
 import com.aiinterview.platform.model.repository.InterviewReportRepository;
 import com.aiinterview.platform.model.repository.InterviewSessionRepository;
 import com.aiinterview.platform.model.repository.JobDescriptionRepository;
+import com.aiinterview.platform.service.admin.AiRuntimeSettings;
 import com.aiinterview.platform.service.ai.AvatarReportEvaluator;
 import com.aiinterview.platform.service.ai.InterviewAiEngine;
 import com.aiinterview.platform.service.interview.InterviewSeedService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -26,8 +30,10 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -47,11 +53,91 @@ class MockInterviewServiceImplTest {
     private final InterviewAiEngine aiEngine = mock(InterviewAiEngine.class);
     private final AvatarReportEvaluator avatarReportEvaluator = mock(AvatarReportEvaluator.class);
     private final InterviewSeedService seedService = mock(InterviewSeedService.class);
+    private final AiRuntimeSettings aiRuntimeSettings = mock(AiRuntimeSettings.class);
 
     private final MockInterviewServiceImpl service = new MockInterviewServiceImpl(
             sessionRepository, answerRepository, reportRepository, jobRepository, aiEngine,
             avatarReportEvaluator, seedService,
-            mock(PlatformTransactionManager.class));
+            mock(PlatformTransactionManager.class), aiRuntimeSettings);
+
+    @BeforeEach
+    void setUpRuntimeSettings() {
+        when(aiRuntimeSettings.isInterviewEnabled()).thenReturn(true);
+        when(aiRuntimeSettings.defaultQuestionCount()).thenReturn(5);
+        when(aiRuntimeSettings.maxAnswerSeconds()).thenReturn(180);
+        when(aiRuntimeSettings.isSttEnabled()).thenReturn(true);
+    }
+
+    @Test
+    void refusesToOpenASessionWhenAdminDisablesAiInterview() {
+        when(aiRuntimeSettings.isInterviewEnabled()).thenReturn(false);
+
+        assertThatThrownBy(() -> service.start(candidate(), avatarRequest(InterviewStyle.TECHNICAL)))
+                .isInstanceOf(AiFeatureDisabledException.class);
+
+        verifyNoInteractions(sessionRepository);
+        verifyNoInteractions(seedService);
+    }
+
+    @Test
+    void usesAdminDefaultQuestionCountWhenClientLeavesItBlank() {
+        givenJob();
+        when(aiRuntimeSettings.defaultQuestionCount()).thenReturn(4);
+        when(aiEngine.generateMockQuestions(any(), any(Integer.class))).thenReturn(List.of());
+        when(sessionRepository.save(any(InterviewSession.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        StartInterviewRequest request = new StartInterviewRequest();
+        request.setMode(InterviewMode.MOCK);
+        request.setJobId(JOB_ID);
+        request.setQuestionCount(0);
+
+        service.start(candidate(), request);
+
+        verify(aiEngine).generateMockQuestions(any(JobDescription.class), eq(4));
+        ArgumentCaptor<InterviewSession> saved = ArgumentCaptor.forClass(InterviewSession.class);
+        verify(sessionRepository).save(saved.capture());
+        assertThat(saved.getValue().getQuestionCount()).isEqualTo(4);
+    }
+
+    @Test
+    void clampsAdminDefaultQuestionCountToTheCandidatesPlan() {
+        when(aiRuntimeSettings.defaultQuestionCount()).thenReturn(10);
+        when(aiRuntimeSettings.maxAnswerSeconds()).thenReturn(300);
+        when(aiRuntimeSettings.isSttEnabled()).thenReturn(false);
+
+        // candidate() chưa có gói => FREE, trần 5 câu mỗi phiên.
+        InterviewRuntimeConfigResponse config = service.getRuntimeConfig(candidate());
+
+        assertThat(config.getDefaultQuestionCount()).isEqualTo(5);
+        assertThat(config.getMaxAnswerSeconds()).isEqualTo(300);
+        assertThat(config.isSttEnabled()).isFalse();
+    }
+
+    @Test
+    void capsAvatarSeedsAndSessionCountToThePlanWhenClientLeavesCountBlank() {
+        givenJob();
+        when(aiRuntimeSettings.defaultQuestionCount()).thenReturn(10);
+        InterviewSeedPlanResponse.Seed[] seeds = new InterviewSeedPlanResponse.Seed[10];
+        for (int i = 0; i < seeds.length; i++) {
+            seeds[i] = seed("Câu nền " + (i + 1));
+        }
+        when(seedService.prepare(anyLong(), any())).thenReturn(plan(seeds));
+        when(sessionRepository.save(any(InterviewSession.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        StartInterviewRequest request = avatarRequest(InterviewStyle.BALANCED);
+        request.setQuestionCount(0);
+
+        InterviewSessionResponse response = service.start(candidate(), request);
+
+        // FREE có trần 5 câu: cả session, câu nền và yêu cầu prepare đều phải bị kẹp còn 5.
+        assertThat(response.getQuestionCount()).isEqualTo(5);
+        assertThat(response.getQuestions()).hasSize(5);
+        ArgumentCaptor<PrepareInterviewRequest> asked = ArgumentCaptor.forClass(PrepareInterviewRequest.class);
+        verify(seedService).prepare(any(), asked.capture());
+        assertThat(asked.getValue().getQuestionCount()).isEqualTo(5);
+    }
 
     @Test
     void fillsAvatarQuestionsWithTheBankSeedsWhenStyleIsChosen() {

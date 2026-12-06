@@ -33,6 +33,7 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultHandlers.print;
@@ -266,6 +267,81 @@ class AdminSettingsIntegrationTest {
                 .andExpect(jsonPath("$.data.ai.defaultQuestionCount").value(5));
 
         assertEquals(1L, settingRepository.count());
+    }
+
+    // ==================== AC-6: logo endpoint riêng, settings chính không chứa logo ======
+
+    private static final String LOGO_DATA_URL =
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+    @Test
+    @WithMockUser(username = "admin@example.com", roles = "ADMIN")
+    @DisplayName("AC-6: logo PUT/GET/DELETE round-trips and stays out of the main settings payload")
+    void testLogoLifecycle() throws Exception {
+        mockMvc.perform(withAdmin(put("/api/v1/admin/settings/logo"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"logoUrl\":\"" + LOGO_DATA_URL + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.logoUrl").value(LOGO_DATA_URL))
+                .andExpect(jsonPath("$.data.updatedBy").value("admin@example.com"));
+
+        // Payload settings chính không kéo theo chuỗi base64.
+        mockMvc.perform(withAdmin(get("/api/v1/admin/settings")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.general.logoUrl").doesNotExist());
+
+        mockMvc.perform(withAdmin(get("/api/v1/admin/settings/logo")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.logoUrl").value(LOGO_DATA_URL));
+
+        mockMvc.perform(withAdmin(delete("/api/v1/admin/settings/logo")))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(withAdmin(get("/api/v1/admin/settings/logo")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.logoUrl").value(nullValue()));
+    }
+
+    @Test
+    @WithMockUser(username = "admin@example.com", roles = "ADMIN")
+    @DisplayName("AC-6: logo that is not an allowed data URL ⇒ 422 with detail.logoUrl")
+    void testLogoRejectsNonImageData() throws Exception {
+        mockMvc.perform(withAdmin(put("/api/v1/admin/settings/logo"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"logoUrl\":\"https://example.com/logo.png\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.detail.logoUrl").exists());
+
+        assertEquals(0L, settingRepository.count());
+    }
+
+    // ==================== AC-7: AI health dùng dữ liệu thật, không bịa ==================
+
+    @Test
+    @WithMockUser(username = "admin@example.com", roles = "ADMIN")
+    @DisplayName("AC-7: ai-health returns zeroed real numbers when there is no usage in 24h")
+    void testAiHealthWithoutUsage() throws Exception {
+        mockMvc.perform(withAdmin(get("/api/v1/admin/settings/ai-health")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.requestCount24h").value(0))
+                .andExpect(jsonPath("$.data.successCount24h").value(0))
+                .andExpect(jsonPath("$.data.failureCount24h").value(0))
+                .andExpect(jsonPath("$.data.avgLatencyMs24h").value(nullValue()))
+                .andExpect(jsonPath("$.data.interviewEnabled").value(true))
+                .andExpect(jsonPath("$.data.sttEnabled").value(true))
+                .andExpect(jsonPath("$.data.checkedAt").exists());
+    }
+
+    @Test
+    @DisplayName("AC-7: anonymous ⇒ 401, STAFF ⇒ 403 on logo and ai-health")
+    void testNewSettingsEndpoints_AccessControl() throws Exception {
+        for (MockHttpServletRequestBuilder call : java.util.List.of(
+                get("/api/v1/admin/settings/logo"),
+                get("/api/v1/admin/settings/ai-health"))) {
+            mockMvc.perform(call.with(csrf())).andExpect(status().isUnauthorized());
+            mockMvc.perform(call.with(user("staff@example.com").roles("STAFF")).with(csrf()))
+                    .andExpect(status().isForbidden());
+        }
     }
 
     // ==================== helpers ====================

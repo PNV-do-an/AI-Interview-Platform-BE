@@ -19,9 +19,12 @@ public class StartInterviewRequest {
     /** Topic — required when mode = KNOWLEDGE */
     private String topic;
 
-    @Min(value = 1, message = "Số câu hỏi tối thiểu là 1")
+    /**
+     * Số câu mong muốn; 0 = dùng mặc định admin (GET /api/v1/mock-interviews/config).
+     */
+    @Min(value = 0, message = "Số câu hỏi không được âm")
     @Max(value = 20, message = "Số câu hỏi tối đa là 20")
-    private int questionCount = 5;
+    private int questionCount = 0;
 
     /**
      * Chỉ dùng cho {@code mode = AVATAR}: có style thì BE lấy bộ câu nền từ bank theo JD +
