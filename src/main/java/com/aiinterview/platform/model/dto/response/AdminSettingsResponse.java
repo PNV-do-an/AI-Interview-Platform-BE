@@ -52,5 +52,7 @@ public class AdminSettingsResponse {
     public static class Meta {
         private LocalDateTime lastUpdatedAt;
         private String lastUpdatedBy;
+        /** Phiên bản ứng dụng thật (app.version / APP_VERSION), không phải chuỗi mockup. */
+        private String version;
     }
 }

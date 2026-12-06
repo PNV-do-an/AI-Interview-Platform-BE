@@ -14,7 +14,9 @@ import com.aiinterview.platform.service.ai.credit.model.AiResolvedPrice;
 import com.aiinterview.platform.service.ai.credit.model.AiResponse;
 import com.aiinterview.platform.service.ai.credit.model.AiSettleResult;
 import com.aiinterview.platform.service.ai.credit.model.AiUsage;
+import com.aiinterview.platform.config.AIConfig;
 import com.aiinterview.platform.model.entity.AiCreditTx;
+import com.aiinterview.platform.service.admin.AiRuntimeSettings;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.aiinterview.platform.service.infra.OpenAiClient;
@@ -26,6 +28,7 @@ import org.springframework.stereotype.Service;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -52,12 +55,22 @@ public class AiExecutionTemplate {
 
     private static final String RESPONSE_FORMAT_JSON = "json_object";
 
+    /** Feature chấm điểm dùng model đánh giá admin chọn thay cho model của từng feature. */
+    private static final Set<String> EVALUATOR_FEATURES = Set.of(
+            "AI_INTERVIEW_EVALUATE", "STUDY_EVAL_ANSWER");
+
+    private static final String EVALUATOR_SMART = "SMART_EVALUATOR_V2_5";
+    private static final String EVALUATOR_DEEPSEEK = "DEEPSEEK_FAST_ENGINE";
+    private static final String EVALUATOR_GPT4O = "GPT4O_ENTERPRISE";
+
     private final AiFeatureConfigService featureConfigService;
     private final AiPricingService pricingService;
     private final CreditLedgerService creditLedgerService;
     private final OpenAiClient openAiClient;
     private final AiUsageLogService usageLogService;
     private final AiRateLimiter rateLimiter;
+    private final AiRuntimeSettings aiRuntimeSettings;
+    private final AIConfig aiConfig;
 
     private final Map<String, AiFeatureHandler<?>> handlersByCode;
     private ObjectMapper objectMapper = new ObjectMapper();
@@ -68,6 +81,8 @@ public class AiExecutionTemplate {
                                OpenAiClient openAiClient,
                                AiUsageLogService usageLogService,
                                AiRateLimiter rateLimiter,
+                               AiRuntimeSettings aiRuntimeSettings,
+                               AIConfig aiConfig,
                                List<AiFeatureHandler<?>> handlers) {
         this.featureConfigService = featureConfigService;
         this.pricingService = pricingService;
@@ -75,6 +90,8 @@ public class AiExecutionTemplate {
         this.openAiClient = openAiClient;
         this.usageLogService = usageLogService;
         this.rateLimiter = rateLimiter;
+        this.aiRuntimeSettings = aiRuntimeSettings;
+        this.aiConfig = aiConfig;
         this.handlersByCode = indexHandlers(handlers);
     }
 
@@ -337,13 +354,15 @@ public class AiExecutionTemplate {
         String systemPrompt = isBlank(config.getSystemPrompt())
                 ? (raw == null ? null : raw.getSystemPrompt())
                 : config.getSystemPrompt();
+        // Prompt bổ sung của admin áp cho mọi lời gọi AI (không ghi đè, chỉ nối thêm).
+        systemPrompt = appendPromptConfig(systemPrompt);
         return AiCompletionRequest.builder()
                 // System prompt giữ nguyên giữa các attempt và không chứa dữ liệu người dùng.
                 .systemPrompt(systemPrompt)
                 .userPrompt(userPrompt)
                 .provider(config.getProvider())
                 // Model/limit chỉ lấy từ cấu hình server, client không ghi đè được (INV-8).
-                .model(config.getModel())
+                .model(resolveModel(config))
                 .maxOutputTokens(config.getMaxOutputTokens())
                 .temperature(config.getTemperature())
                 .responseFormat(RESPONSE_FORMAT_JSON)
@@ -352,10 +371,46 @@ public class AiExecutionTemplate {
                 .build();
     }
 
+    /** Nối prompt quản trị vào cuối system prompt; rỗng thì giữ nguyên. */
+    private String appendPromptConfig(String systemPrompt) {
+        String custom = aiRuntimeSettings.promptConfig();
+        if (isBlank(custom)) {
+            return systemPrompt;
+        }
+        String block = "Hướng dẫn bổ sung từ quản trị viên:\n" + custom.trim();
+        return isBlank(systemPrompt) ? block : systemPrompt + "\n\n" + block;
+    }
+
+    /**
+     * Model thực tế của lời gọi. Chỉ feature chấm điểm chịu ảnh hưởng lựa chọn
+     * evaluator của admin; feature khác giữ model cấu hình trong DB.
+     */
+    private String resolveModel(AiFeatureConfig config) {
+        String configured = config.getModel();
+        if (!EVALUATOR_FEATURES.contains(config.getFeatureCode())) {
+            return configured;
+        }
+        String evaluator = aiRuntimeSettings.evaluatorModel();
+        if (isBlank(evaluator) || EVALUATOR_SMART.equals(evaluator)) {
+            return configured;
+        }
+        if (EVALUATOR_DEEPSEEK.equals(evaluator)) {
+            String fast = aiConfig.getModel();
+            return isBlank(fast) ? configured : fast;
+        }
+        if (EVALUATOR_GPT4O.equals(evaluator)) {
+            // gpt-4o chỉ có nghĩa khi provider của feature là OpenAI.
+            return "openai".equalsIgnoreCase(config.getProvider()) ? "gpt-4o" : configured;
+        }
+        return configured;
+    }
+
     private void writeLog(String requestId, User user, String featureCode, int attempt,
                           AiFeatureConfig config, AiUsage usage, long providerCostMicro, long billedMicro,
                           Long wouldChargeMicro, String outcome, String finishReason, String mode,
                           long durationMs) {
+        // Ghi model thực tế đã gọi (evaluator admin có thể đổi model của feature chấm điểm).
+        String model = resolveModel(config);
         AiUsageLog entry = AiUsageLog.builder()
                 .requestId(requestId)
                 .user(user)
@@ -363,7 +418,7 @@ public class AiExecutionTemplate {
                 .attempt(attempt)
                 .subCallIndex(0)
                 .provider(config.getProvider())
-                .model(config.getModel())
+                .model(model)
                 .inputTokens(usage == null ? null : usage.getPromptTokens())
                 .outputTokens(usage == null ? null : usage.getCompletionTokens())
                 .providerCostMicro(providerCostMicro)
@@ -386,7 +441,7 @@ public class AiExecutionTemplate {
                         + "inputTokens={} outputTokens={} providerCostMicro={} billedMicro={} "
                         + "outcome={} finishReason={} mode={} durationMs={}",
                 requestId, user == null ? "system" : user.getId(), featureCode, config.getProvider(),
-                config.getModel(), attempt,
+                model, attempt,
                 usage == null ? null : usage.getPromptTokens(),
                 usage == null ? null : usage.getCompletionTokens(),
                 providerCostMicro, billedMicro, outcome, finishReason, mode, durationMs);

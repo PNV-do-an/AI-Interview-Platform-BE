@@ -8,6 +8,7 @@ import com.aiinterview.platform.model.dto.request.SubmitAnswerRequest;
 import com.aiinterview.platform.model.dto.response.InterviewAnswerResponse;
 import com.aiinterview.platform.model.dto.response.InterviewReportResponse;
 import com.aiinterview.platform.model.dto.response.InterviewResultResponse;
+import com.aiinterview.platform.model.dto.response.InterviewRuntimeConfigResponse;
 import com.aiinterview.platform.model.dto.response.InterviewSessionResponse;
 import com.aiinterview.platform.model.dto.response.InterviewSeedPlanResponse;
 import com.aiinterview.platform.model.entity.User;
@@ -40,8 +41,15 @@ public class MockInterviewController {
         return ResponseEntity.ok(ApiResponse.success(mockInterviewService.start(candidate, request)));
     }
 
-    /**
-     * POST /api/v1/mock-interviews/prepare — gom câu nền theo JD trước khi bắt đầu phiên.
+    /** GET /api/v1/mock-interviews/config — tham số AI Interview admin đang áp cho ứng viên */
+    @GetMapping("/config")
+    @PreAuthorize("hasRole('USER')")
+    public ResponseEntity<ApiResponse<InterviewRuntimeConfigResponse>> getRuntimeConfig() {
+        User candidate = SecurityUtils.getCurrentUser(userRepository);
+        return ResponseEntity.ok(ApiResponse.success(mockInterviewService.getRuntimeConfig(candidate)));
+    }
+
+    /** POST /api/v1/mock-interviews/prepare — gom câu nền theo JD trước khi bắt đầu phiên.
      * User chỉ chọn JD (không chọn skill); style chỉ đổi tỉ lệ archetype của buổi.
      */
     @PostMapping("/prepare")

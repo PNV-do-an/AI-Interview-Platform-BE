@@ -6,6 +6,7 @@ import com.aiinterview.platform.model.dto.request.SubmitAnswerRequest;
 import com.aiinterview.platform.model.dto.response.InterviewAnswerResponse;
 import com.aiinterview.platform.model.dto.response.InterviewReportResponse;
 import com.aiinterview.platform.model.dto.response.InterviewResultResponse;
+import com.aiinterview.platform.model.dto.response.InterviewRuntimeConfigResponse;
 import com.aiinterview.platform.model.dto.response.InterviewSessionResponse;
 import com.aiinterview.platform.model.entity.User;
 import org.springframework.data.domain.Page;
@@ -13,6 +14,12 @@ import org.springframework.data.domain.Page;
 public interface MockInterviewService {
 
     InterviewSessionResponse start(User candidate, StartInterviewRequest request);
+
+    /**
+     * Tham số AI Interview admin đang áp; FE đọc trước khi mở phiên.
+     * Số câu mặc định đã được kẹp theo trần gói của chính ứng viên.
+     */
+    InterviewRuntimeConfigResponse getRuntimeConfig(User candidate);
 
     InterviewAnswerResponse submitAnswer(User candidate, Long sessionId, SubmitAnswerRequest request);
 
