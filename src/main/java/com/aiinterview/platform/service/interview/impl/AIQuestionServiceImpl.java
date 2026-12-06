@@ -10,7 +10,13 @@ import com.aiinterview.platform.model.entity.Question;
 import com.aiinterview.platform.model.enums.DifficultyLevel;
 import com.aiinterview.platform.model.enums.QuestionType;
 import com.aiinterview.platform.service.interview.AIQuestionService;
+import com.aiinterview.platform.common.AiCreditHeaders;
 import com.aiinterview.platform.service.infra.OpenAiClient;
+import com.aiinterview.platform.service.ai.credit.AiExecutionTemplate;
+import com.aiinterview.platform.service.ai.credit.DelegatingAiFeatureHandler;
+import com.aiinterview.platform.service.ai.credit.model.AiCompletionRequest;
+import com.aiinterview.platform.service.ai.credit.model.AiExecutionResult;
+import com.aiinterview.platform.service.ai.credit.model.AiResponse;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -35,6 +41,7 @@ public class AIQuestionServiceImpl implements AIQuestionService {
     // Ngưỡng "đạt" trùng score-low-threshold của cooldown (spec §4.7): dưới 6 là phải học lại sớm.
     private static final double PASS_SCORE = 6.0;
 
+    private final AiExecutionTemplate aiExecutionTemplate;
     private final OpenAiClient openAiClient;
     private final ObjectMapper objectMapper;
 
@@ -78,7 +85,8 @@ public class AIQuestionServiceImpl implements AIQuestionService {
                 continue;
             }
 
-            JsonNode root = openAiClient.chatJson(buildQuestionPrompt(position, skill, difficulty, type, needed));
+            String prompt = buildQuestionPrompt(position, skill, difficulty, type, needed);
+            JsonNode root = executeJson("STUDY_GENERATE_QUESTIONS", prompt);
             JsonNode arr = root.path("questions");
             if (!arr.isArray()) {
                 throw new AIServiceException("AI trả dữ liệu không hợp lệ: thiếu field 'questions'");
@@ -145,8 +153,27 @@ public class AIQuestionServiceImpl implements AIQuestionService {
     public AnswerEvaluationResponse evaluateAnswer(String questionText, String expectedAnswer,
                                                    String questionExplanation, String userAnswer) {
         String prompt = buildEvaluationPrompt(questionText, expectedAnswer, questionExplanation, userAnswer);
-        JsonNode node = openAiClient.chatJsonEval(prompt);
+        JsonNode node = executeJson("STUDY_EVAL_ANSWER", prompt);
         return mapEvaluation(node, expectedAnswer, questionExplanation);
+    }
+
+    private JsonNode executeJson(String featureCode, String prompt) {
+        AiExecutionResult<JsonNode> result = aiExecutionTemplate.execute(featureCode, prompt,
+                AiCreditHeaders.currentRequestId(), AiCreditHeaders.currentIdempotencyKey(),
+                new DelegatingAiFeatureHandler<>(featureCode,
+                        (input, retry) -> AiCompletionRequest.builder()
+                                .userPrompt(String.valueOf(input) + (retry == null ? "" : "\n\nPrevious validation error: " + retry))
+                                .responseFormat("json_object").build(),
+                        this::parseJson));
+        return result.getValue();
+    }
+
+    private JsonNode parseJson(AiResponse response) {
+        try {
+            return objectMapper.readTree(response.getContent());
+        } catch (Exception e) {
+            throw new AIServiceException("AI trả về JSON không hợp lệ", e);
+        }
     }
 
     @Override

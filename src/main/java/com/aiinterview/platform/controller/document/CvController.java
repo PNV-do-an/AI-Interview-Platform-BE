@@ -1,13 +1,16 @@
 package com.aiinterview.platform.controller.document;
 
+import com.aiinterview.platform.common.AiCreditHeaders;
 import com.aiinterview.platform.common.response.ApiResponse;
 import com.aiinterview.platform.model.dto.request.CvTextRequest;
 import com.aiinterview.platform.model.dto.request.SetPositionRequest;
 import com.aiinterview.platform.model.dto.response.CvParseResponse;
 import com.aiinterview.platform.model.dto.response.SkillResponse;
 import com.aiinterview.platform.model.entity.User;
+import com.aiinterview.platform.service.ai.credit.model.AiExecutionResult;
 import com.aiinterview.platform.service.document.CvService;
 import com.aiinterview.platform.service.auth.UserService;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -32,20 +35,25 @@ public class CvController {
     public ResponseEntity<ApiResponse<CvParseResponse>> uploadCv(
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "targetPositionId", required = false) Long targetPositionId,
-            Authentication authentication) {
+            Authentication authentication,
+            HttpServletResponse response) {
         User user = currentUser(authentication);
-        return ResponseEntity.ok(ApiResponse.success("Phân tích CV thành công",
-                cvService.uploadCv(file, user, targetPositionId)));
+        AiExecutionResult<CvParseResponse> result = cvService.uploadCv(file, user, targetPositionId);
+        AiCreditHeaders.apply(response, result);
+        return ResponseEntity.ok(ApiResponse.success("Phân tích CV thành công", result.getValue()));
     }
 
     /** POST /api/v1/cv/parse-text — paste CV text, AI phân tích */
     @PostMapping("/parse-text")
     public ResponseEntity<ApiResponse<CvParseResponse>> parseText(
             @Valid @RequestBody CvTextRequest request,
-            Authentication authentication) {
+            Authentication authentication,
+            HttpServletResponse response) {
         User user = currentUser(authentication);
-        return ResponseEntity.ok(ApiResponse.success("Phân tích CV thành công",
-                cvService.parseCvText(request.getCvText(), user, request.getTargetPositionId())));
+        AiExecutionResult<CvParseResponse> result =
+                cvService.parseCvText(request.getCvText(), user, request.getTargetPositionId());
+        AiCreditHeaders.apply(response, result);
+        return ResponseEntity.ok(ApiResponse.success("Phân tích CV thành công", result.getValue()));
     }
 
     /** GET /api/v1/cv — CV mới nhất của user */

@@ -1,5 +1,6 @@
 package com.aiinterview.platform.service.document.impl;
 
+import com.aiinterview.platform.common.exception.BadRequestException;
 import com.aiinterview.platform.common.exception.ResourceNotFoundException;
 import com.aiinterview.platform.model.dto.response.CvParseResponse;
 import com.aiinterview.platform.model.dto.response.PositionRecommendationResponse;
@@ -9,49 +10,84 @@ import com.aiinterview.platform.model.entity.UserCv;
 import com.aiinterview.platform.model.repository.PositionCatalogRepository;
 import com.aiinterview.platform.model.repository.UserCvRepository;
 import com.aiinterview.platform.model.repository.UserSkillRepository;
-import com.aiinterview.platform.service.document.impl.CvServiceImpl;
-import com.aiinterview.platform.service.infra.OpenAiClient;
+import com.aiinterview.platform.service.ai.credit.AiExecutionTemplate;
+import com.aiinterview.platform.service.ai.credit.AiSuccessFinalizer;
+import com.aiinterview.platform.service.ai.credit.handler.ScanCvTextHandler;
+import com.aiinterview.platform.service.ai.credit.handler.ScanCvUploadHandler;
+import com.aiinterview.platform.service.ai.credit.model.AiExecutionResult;
 import com.aiinterview.platform.service.job.PositionRecommendationService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentMatchers;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * GET CV có kèm gợi ý vị trí: phần gợi ý là "phụ" nên không được phép làm hỏng cả response.
- * Test ghi lại đúng ranh giới này — lỗi của bộ gợi ý bị nuốt, CV vẫn trả bình thường.
+ * Luồng đọc CV đi qua khung credit: validate file phải chặn trước khi giữ chỗ
+ * (AC-RESERVE-05), và phần ghi DB nằm sau bước AI (transaction tách rời).
+ *
+ * <p>{@link AiExecutionTemplate} được mock — test này không gọi mạng. Test cũng khẳng
+ * định service không còn phụ thuộc trực tiếp {@code OpenAiClient} (constructor không
+ * nhận client nữa).</p>
+ *
+ * <p>Vị trí đích user chọn ({@code targetPositionId}) được validate trước khi giữ chỗ
+ * credit và được ghi cùng kết quả AI trong {@link CvPersistService}.</p>
  *
  * <p>Mỗi test chia 3 khối comment: <b>Arrange</b> → <b>Act</b> → <b>Assert</b>.</p>
  */
 class CvServiceImplTest {
 
     private static final Long USER_ID = 7L;
+    private static final User USER = User.builder().id(USER_ID).email("user@example.com").build();
+    private static final long MAX_FILE_SIZE = 10L * 1024 * 1024;
 
     private CvServiceImpl service;
     private UserCvRepository userCvRepository;
+    private UserSkillRepository userSkillRepository;
+    private AiExecutionTemplate aiExecutionTemplate;
     private PositionRecommendationService positionRecommendationService;
     private PositionCatalogRepository positionCatalogRepository;
-    private OpenAiClient openAiClient;
+    private ObjectMapper objectMapper;
 
     @BeforeEach
     void setUp() {
         userCvRepository = mock(UserCvRepository.class);
-        UserSkillRepository userSkillRepository = mock(UserSkillRepository.class);
-        openAiClient = mock(OpenAiClient.class);
+        userSkillRepository = mock(UserSkillRepository.class);
+        aiExecutionTemplate = mock(AiExecutionTemplate.class);
         positionRecommendationService = mock(PositionRecommendationService.class);
         positionCatalogRepository = mock(PositionCatalogRepository.class);
-        service = new CvServiceImpl(userCvRepository, userSkillRepository, openAiClient,
-                positionRecommendationService, positionCatalogRepository, new ObjectMapper());
+        objectMapper = new ObjectMapper();
+
+        CvPersistService cvPersistService =
+                new CvPersistService(userCvRepository, userSkillRepository, objectMapper);
+        service = new CvServiceImpl(userCvRepository, userSkillRepository, cvPersistService,
+                aiExecutionTemplate, positionRecommendationService, positionCatalogRepository,
+                objectMapper);
+
+        when(userCvRepository.save(any(UserCv.class))).thenAnswer(invocation -> {
+            UserCv cv = invocation.getArgument(0);
+            cv.setId(55L);
+            return cv;
+        });
+        when(positionRecommendationService.recommend(anyLong(), eq(5))).thenReturn(List.of());
     }
 
     @Test
@@ -161,6 +197,86 @@ class CvServiceImplTest {
     }
 
     @Test
+    void uploadCvRejectsUnsupportedFileTypeBeforeReservingCredit() {
+        // Arrange: file .docx không nằm trong danh sách hỗ trợ
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "cv.docx", "application/msword", "noi dung".getBytes());
+
+        // Act & Assert: 400 như hành vi cũ
+        assertThatThrownBy(() -> service.uploadCv(file, USER, null))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("PDF hoặc text");
+
+        // Assert: chưa hề giữ chỗ/gọi AI
+        verifyNoInteractions(aiExecutionTemplate);
+    }
+
+    @Test
+    void uploadCvRejectsFileLargerThan10MbBeforeReservingCredit() {
+        // Arrange: file text hợp lệ định dạng nhưng vượt 10MB
+        byte[] content = new byte[(int) MAX_FILE_SIZE + 1];
+        MockMultipartFile file = new MockMultipartFile("file", "cv.txt", "text/plain", content);
+
+        // Act & Assert
+        assertThatThrownBy(() -> service.uploadCv(file, USER, null))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("10MB");
+
+        // Assert: validate chạy trước reserve nên khung không được gọi
+        verifyNoInteractions(aiExecutionTemplate);
+    }
+
+    @Test
+    void uploadCvParsesThroughCreditTemplateThenPersists(@TempDir Path uploadDir) {
+        // Arrange: file text hợp lệ; AI (mock khung) trả CV đã parse
+        ReflectionTestUtils.setField(service, "cvUploadDir", uploadDir.toString());
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "cv.txt", "text/plain", "Nguyen Van A - Java 3 years".getBytes());
+        when(userCvRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
+        givenTemplateFinalizes(ScanCvUploadHandler.FEATURE_CODE, "Nguyen Van A - Java 3 years", parsedCv());
+
+        // Act
+        AiExecutionResult<CvParseResponse> result = service.uploadCv(file, USER, null);
+
+        // Assert: body giữ nguyên DTO cũ, chỉ được bổ sung cvId/fileName như trước
+        assertThat(result.getValue().getCvId()).isEqualTo(55L);
+        assertThat(result.getValue().getFileName()).startsWith("cv_").endsWith("_cv.txt");
+        assertThat(result.getBilledMicro()).isEqualTo(1_000_000L);
+
+        // Assert: có ghi DB, và file vật lý đã được lưu vào thư mục cấu hình
+        verify(userCvRepository).save(any(UserCv.class));
+        assertThat(uploadDir.toFile().listFiles()).hasSize(1);
+    }
+
+    @Test
+    void parseCvTextGoesThroughCreditTemplateAndPersistsParsedCv() {
+        // Arrange: user chưa có CV, AI trả 1 skill
+        when(userCvRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
+        givenTemplateFinalizes(ScanCvTextHandler.FEATURE_CODE, "Java 3 years", parsedCv());
+
+        // Act
+        AiExecutionResult<CvParseResponse> result = service.parseCvText("Java 3 years", USER, null);
+
+        // Assert: dùng đúng feature SCAN_CV_TEXT và ghi DB sau khi AI trả kết quả
+        assertThat(result.getValue().getCvId()).isEqualTo(55L);
+        assertThat(result.getValue().getSkills()).hasSize(1);
+        verifyTemplateRan(ScanCvTextHandler.FEATURE_CODE, "Java 3 years");
+        verify(userSkillRepository).deleteByCvId(55L);
+        verify(userSkillRepository).save(any());
+    }
+
+    @Test
+    void parseCvTextRejectsBlankInputBeforeReservingCredit() {
+        // Act & Assert
+        assertThatThrownBy(() -> service.parseCvText("   ", USER, null))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("không được để trống");
+
+        // Assert: không tốn credit cho input rỗng
+        verifyNoInteractions(aiExecutionTemplate);
+    }
+
+    @Test
     void parseCvTextRejectsUnknownTargetPositionBeforeCallingAi() {
         // Arrange: id không có trong catalog active
         when(positionCatalogRepository.findByIdAndActiveTrue(99L)).thenReturn(Optional.empty());
@@ -170,35 +286,73 @@ class CvServiceImplTest {
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Vị trí không tồn tại");
 
-        verify(openAiClient, never()).parseCv(any());
+        // Assert: validate vị trí đích chạy trước bước giữ chỗ credit
+        verifyNoInteractions(aiExecutionTemplate);
         verify(userCvRepository, never()).save(any(UserCv.class));
     }
 
     @Test
     void parseCvTextPersistsChosenTargetPosition() {
-        // Arrange: user chọn vị trí 3 trước khi parse
+        // Arrange: user chọn vị trí 3 trước khi parse; AI (mock khung) trả 1 skill
         when(positionCatalogRepository.findByIdAndActiveTrue(3L))
                 .thenReturn(Optional.of(PositionCatalog.builder().id(3L).title("Fullstack Engineer").build()));
-        when(openAiClient.parseCv("Java Spring Boot")).thenReturn(CvParseResponse.builder()
-                .skills(List.of(CvParseResponse.SkillData.builder().name("Java").build()))
-                .build());
         when(userCvRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
-        when(userCvRepository.save(any(UserCv.class))).thenAnswer(invocation -> {
-            UserCv cv = invocation.getArgument(0);
-            cv.setId(1L);
-            return cv;
-        });
-        when(positionRecommendationService.recommend(USER_ID, 5)).thenReturn(List.of());
+        givenTemplateFinalizes(ScanCvTextHandler.FEATURE_CODE, "Java Spring Boot",
+                CvParseResponse.builder()
+                        .skills(List.of(CvParseResponse.SkillData.builder().name("Java").build()))
+                        .build());
         when(positionRecommendationService.matchPosition(USER_ID, 3L))
                 .thenReturn(position(3L, "Fullstack Engineer", 1, 14));
 
         // Act
-        CvParseResponse response = service.parseCvText("Java Spring Boot", user(), 3L);
+        AiExecutionResult<CvParseResponse> result = service.parseCvText("Java Spring Boot", user(), 3L);
 
         // Assert: cột cũ target_position giữ đồng bộ với target_position_id
-        assertThat(response.getCvId()).isEqualTo(1L);
-        assertThat(response.getTargetPositionId()).isEqualTo(3L);
-        assertThat(response.getTargetPosition()).isEqualTo("Fullstack Engineer");
+        assertThat(result.getValue().getCvId()).isEqualTo(55L);
+        assertThat(result.getValue().getTargetPositionId()).isEqualTo(3L);
+        assertThat(result.getValue().getTargetPosition()).isEqualTo("Fullstack Engineer");
+    }
+
+    /**
+     * Mock khung AI: chạy finalizer trên dữ liệu AI trả về rồi bọc lại kèm số liệu credit
+     * — đúng đường đi thật của {@link AiExecutionTemplate} ở nhánh thành công.
+     */
+    @SuppressWarnings("unchecked")
+    private void givenTemplateFinalizes(String featureCode, String input, CvParseResponse parsed) {
+        when(aiExecutionTemplate.execute(eq(featureCode), eq(input), isNull(), isNull(),
+                ArgumentMatchers.<AiSuccessFinalizer<CvParseResponse>>any()))
+                .thenAnswer(invocation -> {
+                    AiSuccessFinalizer<CvParseResponse> finalizer = invocation.getArgument(4);
+                    return executionResult(finalizer.finalizeSuccess(parsed));
+                });
+    }
+
+    @SuppressWarnings("unchecked")
+    private void verifyTemplateRan(String featureCode, String input) {
+        verify(aiExecutionTemplate).execute(eq(featureCode), eq(input), isNull(), isNull(),
+                ArgumentMatchers.<AiSuccessFinalizer<CvParseResponse>>any());
+    }
+
+    private static CvParseResponse parsedCv() {
+        return CvParseResponse.builder()
+                .skills(List.of(CvParseResponse.SkillData.builder()
+                        .name("Java")
+                        .years(3)
+                        .build()))
+                .build();
+    }
+
+    private static AiExecutionResult<CvParseResponse> executionResult(CvParseResponse value) {
+        return AiExecutionResult.<CvParseResponse>builder()
+                .value(value)
+                .billedMicro(1_000_000L)
+                .wouldChargeMicro(1_000_000L)
+                .reservedMicro(1_200_000L)
+                .balanceAfterMicro(4_000_000L)
+                .priceVersion("FIXED:1")
+                .attempts(1)
+                .mode("ENFORCE")
+                .build();
     }
 
     private void givenCvWithTargetPosition(Long positionId) {

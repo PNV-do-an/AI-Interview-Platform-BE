@@ -30,6 +30,7 @@ public class AiCreditController {
         User u = SecurityUtils.getCurrentUser(userRepository);
         return ResponseEntity.ok(ApiResponse.success(Map.of(
                 "balance", aiCreditService.getBalance(u),
+                "balanceMicro", aiCreditService.getBalanceMicro(u),
                 "todayUsage", aiCreditService.getTodayUsage(u))));
     }
 
@@ -40,9 +41,11 @@ public class AiCreditController {
 
     @PostMapping("/purchase/{packageId}")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<ApiResponse<String>> purchase(@PathVariable Long packageId) {
+    public ResponseEntity<ApiResponse<String>> purchase(@PathVariable Long packageId,
+                                                        @RequestHeader(value = "Idempotency-Key", required = false) String key) {
         User u = SecurityUtils.getCurrentUser(userRepository);
-        aiCreditService.purchasePackage(u, packageId);
+        aiCreditService.purchasePackage(u, packageId,
+                key == null || key.isBlank() ? "purchase-" + packageId + "-" + System.nanoTime() : key.trim());
         return ResponseEntity.ok(ApiResponse.success("Mua goi thanh cong"));
     }
 

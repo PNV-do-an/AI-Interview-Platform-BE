@@ -1,5 +1,6 @@
 package com.aiinterview.platform.security.jwt;
 
+import com.aiinterview.platform.common.RequestIdFilter;
 import com.aiinterview.platform.model.entity.ErrorModel;
 import com.aiinterview.platform.service.auth.UserService;
 import com.aiinterview.platform.service.auth.UserSessionService;
@@ -14,6 +15,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.context.SecurityContextHolderFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -31,6 +33,7 @@ public class JwtSecurityConfig {
     private final UserService userService;
     private final UserSessionService userSessionService;
     private final ObjectMapper objectMapper;
+    private final RequestIdFilter requestIdFilter;
 
     @Value("${cors.allowed-origins:http://localhost:3000}")
     private String allowedOrigins;
@@ -57,6 +60,13 @@ public class JwtSecurityConfig {
                 )
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS)
+                )
+                .addFilterBefore(
+                        // Sinh requestId (MDC + X-Request-Id) trước cả filter xác thực nên log của
+                        // JwtFilter cũng có requestId. SecurityContextHolderFilter là mốc đầu chuỗi,
+                        // nhờ vậy thứ tự các filter xác thực hiện tại không đổi.
+                        requestIdFilter,
+                        SecurityContextHolderFilter.class
                 )
                 .addFilterBefore(
                         new JwtFilter(userService, userSessionService),

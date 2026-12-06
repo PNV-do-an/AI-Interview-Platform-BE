@@ -9,6 +9,8 @@ $m2 = "$env:USERPROFILE\.m2\repository"
 # Jar nào cần cho unit test offline. Version phải khớp pom.xml (Spring Boot 3.2.5).
 # Cần dependency mới -> thêm đúng version ở đây, nếu không sẽ lỗi rất khó đọc về sau.
 $allow = @(
+  # @ConfigurationProperties của AiCreditProperties nằm trong spring-boot (Boot 3.2.5)
+  'org/springframework/boot/spring-boot/3.2.5/spring-boot-3.2.5.jar',
   'org/springframework/spring-core/6.1.6/spring-core-6.1.6.jar',
   'org/springframework/spring-beans/6.1.6/spring-beans-6.1.6.jar',
   'org/springframework/spring-context/6.1.6/spring-context-6.1.6.jar',
@@ -36,6 +38,11 @@ $allow = @(
   'jakarta/transaction/jakarta.transaction-api/2.0.1/jakarta.transaction-api-2.0.1.jar',
   'org/springframework/security/spring-security-core/6.2.4/spring-security-core-6.2.4.jar',
   'org/springframework/security/spring-security-crypto/6.2.4/spring-security-crypto-6.2.4.jar',
+  # M2a: RequestIdFilter/OncePerRequestFilter + JwtSecurityConfig (HttpSecurity, SecurityFilterChain)
+  'org/springframework/security/spring-security-config/6.2.4/spring-security-config-6.2.4.jar',
+  'org/springframework/security/spring-security-web/6.2.4/spring-security-web-6.2.4.jar',
+  # @ConditionalOnProperty cho AiCreditMaintenanceJob
+  'org/springframework/boot/spring-boot-autoconfigure/3.2.5/spring-boot-autoconfigure-3.2.5.jar',
   # NimbusJwtDecoder (SSO id_token) - cần cho cả unit test lẫn rebuild-main.ps1
   'org/springframework/security/spring-security-oauth2-jose/6.2.4/spring-security-oauth2-jose-6.2.4.jar',
   'org/springframework/security/spring-security-oauth2-core/6.2.4/spring-security-oauth2-core-6.2.4.jar',
@@ -53,6 +60,11 @@ $allow = @(
   'com/fasterxml/jackson/core/jackson-core/2.15.4/jackson-core-2.15.4.jar',
   'com/fasterxml/jackson/core/jackson-annotations/2.15.4/jackson-annotations-2.15.4.jar',
   'dev/samstevens/totp/totp/1.7.1/totp-1.7.1.jar',
+  # PDFBox: CvServiceImpl đọc file .pdf nên rebuild-main.ps1 cần jar này khi biên dịch src/main
+  'org/apache/pdfbox/pdfbox/3.0.1/pdfbox-3.0.1.jar',
+  'org/apache/pdfbox/pdfbox-io/3.0.1/pdfbox-io-3.0.1.jar',
+  'org/apache/pdfbox/fontbox/3.0.1/fontbox-3.0.1.jar',
+  'commons-logging/commons-logging/1.2/commons-logging-1.2.jar',
   'net/bytebuddy/byte-buddy/1.14.13/byte-buddy-1.14.13.jar',
   'net/bytebuddy/byte-buddy-agent/1.14.13/byte-buddy-agent-1.14.13.jar',
   'org/mockito/mockito-core/5.7.0/mockito-core-5.7.0.jar',

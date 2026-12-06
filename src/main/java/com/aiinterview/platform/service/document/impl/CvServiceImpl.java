@@ -1,6 +1,6 @@
 package com.aiinterview.platform.service.document.impl;
 
-import com.aiinterview.platform.common.exception.AIServiceException;
+import com.aiinterview.platform.common.AiCreditHeaders;
 import com.aiinterview.platform.common.exception.BadRequestException;
 import com.aiinterview.platform.common.exception.ResourceNotFoundException;
 import com.aiinterview.platform.model.dto.response.CvParseResponse;
@@ -10,12 +10,14 @@ import com.aiinterview.platform.model.entity.PositionCatalog;
 import com.aiinterview.platform.model.entity.User;
 import com.aiinterview.platform.model.entity.UserCv;
 import com.aiinterview.platform.model.entity.UserSkill;
-import com.aiinterview.platform.model.enums.ProficiencyLevel;
 import com.aiinterview.platform.model.repository.PositionCatalogRepository;
 import com.aiinterview.platform.model.repository.UserCvRepository;
 import com.aiinterview.platform.model.repository.UserSkillRepository;
+import com.aiinterview.platform.service.ai.credit.AiExecutionTemplate;
+import com.aiinterview.platform.service.ai.credit.handler.ScanCvTextHandler;
+import com.aiinterview.platform.service.ai.credit.handler.ScanCvUploadHandler;
+import com.aiinterview.platform.service.ai.credit.model.AiExecutionResult;
 import com.aiinterview.platform.service.document.CvService;
-import com.aiinterview.platform.service.infra.OpenAiClient;
 import com.aiinterview.platform.service.job.PositionRecommendationService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -52,7 +54,8 @@ public class CvServiceImpl implements CvService {
 
     private final UserCvRepository userCvRepository;
     private final UserSkillRepository userSkillRepository;
-    private final OpenAiClient openAiClient;
+    private final CvPersistService cvPersistService;
+    private final AiExecutionTemplate aiExecutionTemplate;
     private final PositionRecommendationService positionRecommendationService;
     private final PositionCatalogRepository positionCatalogRepository;
     private final ObjectMapper objectMapper;
@@ -67,9 +70,13 @@ public class CvServiceImpl implements CvService {
     @Value("${app.cv.position-mismatch-min-gap:20}")
     private int positionMismatchMinGap = 20;
 
+    /**
+     * Không đặt {@code @Transactional}: validate đọc file → resolve vị trí đích → giữ chỗ
+     * → gọi AI → settle phải chạy ngoài transaction (AC-RESERVE-05 / INV-7). Chỉ
+     * {@link CvPersistService} mở transaction cho bước ghi DB.
+     */
     @Override
-    @Transactional
-    public CvParseResponse uploadCv(MultipartFile file, User user, Long targetPositionId) {
+    public AiExecutionResult<CvParseResponse> uploadCv(MultipartFile file, User user, Long targetPositionId) {
         // Validate trước khi gọi AI: sai id thì fail ngay, không tốn token và không lưu CV
         String targetPositionTitle = resolveTargetPosition(targetPositionId);
 
@@ -86,21 +93,38 @@ public class CvServiceImpl implements CvService {
             throw new BadRequestException("Không trích xuất được văn bản từ file CV");
         }
 
+        // Ghi file vật lý trước khi gọi AI đúng như hành vi cũ (không phải DB, không mở transaction).
         String fileName = persistCvFile(file);
-        CvParseResponse parsed = openAiClient.parseCv(rawText);
-        parsed.setFileName(fileName);
-        return persistParsed(user, rawText, fileName, storageDir(), parsed, targetPositionId, targetPositionTitle);
+        try {
+            return aiExecutionTemplate.execute(
+                    ScanCvUploadHandler.FEATURE_CODE, rawText,
+                    AiCreditHeaders.currentRequestId(), AiCreditHeaders.currentIdempotencyKey(),
+                    parsed -> {
+                        parsed.setFileName(fileName);
+                        return attachRecommendations(
+                                cvPersistService.persistParsedCv(user, rawText, fileName, storageDir(),
+                                        parsed, targetPositionId, targetPositionTitle),
+                                user.getId());
+                    });
+        } catch (RuntimeException e) {
+            deleteUploadedFile(fileName);
+            throw e;
+        }
     }
 
     @Override
-    @Transactional
-    public CvParseResponse parseCvText(String cvText, User user, Long targetPositionId) {
+    public AiExecutionResult<CvParseResponse> parseCvText(String cvText, User user, Long targetPositionId) {
         if (cvText == null || cvText.isBlank()) {
             throw new BadRequestException("CV text không được để trống");
         }
         String targetPositionTitle = resolveTargetPosition(targetPositionId);
-        CvParseResponse parsed = openAiClient.parseCv(cvText);
-        return persistParsed(user, cvText, null, null, parsed, targetPositionId, targetPositionTitle);
+        return aiExecutionTemplate.execute(
+                ScanCvTextHandler.FEATURE_CODE, cvText,
+                AiCreditHeaders.currentRequestId(), AiCreditHeaders.currentIdempotencyKey(),
+                parsed -> attachRecommendations(
+                        cvPersistService.persistParsedCv(user, cvText, null, null, parsed,
+                                targetPositionId, targetPositionTitle),
+                        user.getId()));
     }
 
     @Override
@@ -144,34 +168,6 @@ public class CvServiceImpl implements CvService {
                 userSkill.getProficiencyLevel(),
                 userSkill.getYearsExperience()
         );
-    }
-
-    private CvParseResponse persistParsed(User user, String rawText, String fileName, String filePath,
-                                          CvParseResponse parsed, Long targetPositionId,
-                                          String targetPositionTitle) {
-        UserCv cv = userCvRepository.findByUserId(user.getId())
-                .orElseGet(() -> UserCv.builder().user(user).build());
-
-        cv.setFileName(fileName != null ? fileName : cv.getFileName());
-        cv.setFilePath(filePath != null ? filePath : cv.getFilePath());
-        cv.setRawText(rawText);
-        cv.setParsedSkills(toJson(parsed.getSkills()));
-        cv.setParsedExperience(toJson(parsed.getExperience()));
-        cv.setParsedEducation(toJson(parsed.getEducation()));
-        cv.setSuggestedPositions(toJson(parsed.getSuggestedPositions()));
-        cv.setKnowledgeGaps(toJson(parsed.getKnowledgeGaps()));
-        if (targetPositionId != null) {
-            cv.setTargetPositionId(targetPositionId);
-            cv.setTargetPosition(targetPositionTitle);
-        }
-        parsed.setTargetPositionId(cv.getTargetPositionId());
-        parsed.setTargetPosition(cv.getTargetPosition());
-        parsed.setTargetLevel(cv.getTargetLevel());
-
-        UserCv saved = userCvRepository.save(cv);
-        replaceSkills(saved, parsed.getSkills());
-        parsed.setCvId(saved.getId());
-        return attachRecommendations(parsed, user.getId());
     }
 
     private CvParseResponse attachRecommendations(CvParseResponse response, Long userId) {
@@ -236,25 +232,6 @@ public class CvServiceImpl implements CvService {
                 .orElseThrow(() -> new ResourceNotFoundException("Vị trí không tồn tại"));
     }
 
-    private void replaceSkills(UserCv cv, List<CvParseResponse.SkillData> skills) {
-        userSkillRepository.deleteByCvId(cv.getId());
-        if (skills == null) {
-            return;
-        }
-        for (CvParseResponse.SkillData skill : skills) {
-            if (skill.getName() == null || skill.getName().isBlank()) {
-                continue;
-            }
-            userSkillRepository.save(UserSkill.builder()
-                    .cv(cv)
-                    .skillName(skill.getName())
-                    .proficiencyLevel(skill.getProficiency() == null
-                            ? ProficiencyLevel.INTERMEDIATE : skill.getProficiency())
-                    .yearsExperience(skill.getYears())
-                    .build());
-        }
-    }
-
     private CvParseResponse toResponse(UserCv cv) {
         return CvParseResponse.builder()
                 .cvId(cv.getId())
@@ -279,14 +256,6 @@ public class CvServiceImpl implements CvService {
         } catch (JsonProcessingException e) {
             log.warn("Không parse được JSON cột của CV: {}", e.getMessage());
             return new ArrayList<>();
-        }
-    }
-
-    private String toJson(Object value) {
-        try {
-            return objectMapper.writeValueAsString(value);
-        } catch (JsonProcessingException e) {
-            throw new AIServiceException("Không serialize được dữ liệu CV", e);
         }
     }
 
@@ -336,5 +305,16 @@ public class CvServiceImpl implements CvService {
 
     private String storageDir() {
         return Paths.get(cvUploadDir).toAbsolutePath().normalize().toString();
+    }
+
+    private void deleteUploadedFile(String fileName) {
+        if (fileName == null || fileName.isBlank()) return;
+        try {
+            Path target = Paths.get(storageDir(), fileName).toAbsolutePath().normalize();
+            Path root = Paths.get(storageDir()).toAbsolutePath().normalize();
+            if (target.startsWith(root)) Files.deleteIfExists(target);
+        } catch (IOException e) {
+            log.error("Không dọn được file CV mồ côi: {}", fileName, e);
+        }
     }
 }
