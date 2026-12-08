@@ -24,6 +24,13 @@ public interface QuestionBankService {
     AcquireResult acquire(String position, String skillTag, DifficultyLevel difficulty,
                           QuestionType type, String language, int needed, Long userId);
 
+    /** Lấy câu như {@link #acquire}, đồng thời truyền focus gap skill cho lần AI top-up. */
+    default AcquireResult acquireWithFocus(String position, String skillTag, DifficultyLevel difficulty,
+                                           QuestionType type, String language, int needed,
+                                           String focus, Long userId) {
+        return acquire(position, skillTag, difficulty, type, language, needed, userId);
+    }
+
     /**
      * Cấp **toàn bộ** câu của một bộ user đã chọn (luồng study — màn chọn bộ): không cắt theo {@code questionsPerTopic},
      * không bù từ bộ khác và không gọi AI.

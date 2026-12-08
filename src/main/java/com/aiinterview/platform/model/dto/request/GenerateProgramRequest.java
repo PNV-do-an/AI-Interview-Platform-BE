@@ -19,12 +19,16 @@ public class GenerateProgramRequest {
 
     private Integer questionsPerTopic;
 
+    /** Các gap skill/subtopic user muốn AI ưu tiên khi sinh bộ mới. */
+    @Size(max = 20, message = "Chỉ được truyền tối đa 20 gap skill")
+    private List<String> gapSkills;
+
     /**
      * Skill + level do user chọn từ {@code GET /study/skill-options} (spec §7.10).
      * Bắt buộc: không còn đường tự động suy từ CV.
      */
     @Valid
-    @Size(max = 5, message = "Chỉ chọn tối đa 5 kỹ năng")
+    @Size(min = 1, max = 1, message = "Mỗi lần chỉ được chọn đúng 1 chủ đề")
     private List<SkillSelection> skills;
 
     @Data

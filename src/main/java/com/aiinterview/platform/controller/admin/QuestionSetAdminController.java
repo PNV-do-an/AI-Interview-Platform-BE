@@ -3,11 +3,15 @@ package com.aiinterview.platform.controller.admin;
 import com.aiinterview.platform.common.response.ApiResponse;
 import com.aiinterview.platform.model.dto.request.AdminQuestionCreateRequest;
 import com.aiinterview.platform.model.dto.request.AdminQuestionSetCreateRequest;
+import com.aiinterview.platform.model.dto.request.AdminQuestionSetUpdateRequest;
+import com.aiinterview.platform.model.dto.request.AdminQuestionUpdateRequest;
 import com.aiinterview.platform.model.dto.request.ReviewStatusUpdateRequest;
+import com.aiinterview.platform.model.dto.request.SubtopicSuggestionRequest;
 import com.aiinterview.platform.model.dto.response.AdminQuestionResponse;
 import com.aiinterview.platform.model.dto.response.AdminQuestionSetResponse;
 import com.aiinterview.platform.model.dto.response.QuestionDuplicateResponse;
 import com.aiinterview.platform.model.dto.response.SubtopicCoverageResponse;
+import com.aiinterview.platform.model.dto.response.SubtopicSuggestionResponse;
 import com.aiinterview.platform.model.enums.DifficultyLevel;
 import com.aiinterview.platform.model.enums.QuestionSetScope;
 import com.aiinterview.platform.service.admin.QuestionSetAdminService;
@@ -60,10 +64,32 @@ public class QuestionSetAdminController {
         return ResponseEntity.ok(ApiResponse.success(questionSetAdminService.getCoverage(skillKey)));
     }
 
+    /** POST /api/v1/admin/question-sets/subtopics/suggest — AI đề xuất taxonomy theo skill key. */
+    @PostMapping("/subtopics/suggest")
+    public ResponseEntity<ApiResponse<List<SubtopicSuggestionResponse>>> suggestSubtopics(
+            @Valid @RequestBody SubtopicSuggestionRequest request) {
+        return ResponseEntity.ok(ApiResponse.success("Đã đề xuất subtopic",
+                questionSetAdminService.suggestSubtopics(request.getSkillKey(), request.getLanguage())));
+    }
+
     /** GET /api/v1/admin/question-sets/{id} — câu trong bộ + cảnh báo trùng */
     @GetMapping("/{id}")
     public ResponseEntity<ApiResponse<AdminQuestionSetResponse>> getSet(@PathVariable Long id) {
         return ResponseEntity.ok(ApiResponse.success(questionSetAdminService.getSet(id)));
+    }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<ApiResponse<AdminQuestionSetResponse>> updateSet(
+            @PathVariable Long id,
+            @Valid @RequestBody AdminQuestionSetUpdateRequest request) {
+        return ResponseEntity.ok(ApiResponse.success("Đã cập nhật question set",
+                questionSetAdminService.updateSet(id, request)));
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<ApiResponse<Void>> deleteSet(@PathVariable Long id) {
+        questionSetAdminService.deleteSet(id);
+        return ResponseEntity.ok(ApiResponse.success("Đã xóa question set"));
     }
 
     /** POST /api/v1/admin/question-sets — sinh bộ trước cho một cell (§7.1) */
@@ -85,11 +111,21 @@ public class QuestionSetAdminController {
 
     /** PATCH /api/v1/admin/question-sets/{id}/questions/{qid} — duyệt / từ chối (§7.7) */
     @PatchMapping("/{id}/questions/{qid}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<AdminQuestionResponse>> updateReviewStatus(
             @PathVariable Long id,
             @PathVariable Long qid,
             @Valid @RequestBody ReviewStatusUpdateRequest request) {
         return ResponseEntity.ok(ApiResponse.success("Đã cập nhật trạng thái duyệt",
                 questionSetAdminService.updateQuestionReviewStatus(id, qid, request.getReviewStatus())));
+    }
+
+    @PutMapping("/{id}/questions/{qid}")
+    public ResponseEntity<ApiResponse<AdminQuestionResponse>> updateQuestion(
+            @PathVariable Long id,
+            @PathVariable Long qid,
+            @Valid @RequestBody AdminQuestionUpdateRequest request) {
+        return ResponseEntity.ok(ApiResponse.success("Đã cập nhật câu hỏi",
+                questionSetAdminService.updateQuestion(id, qid, request)));
     }
 }

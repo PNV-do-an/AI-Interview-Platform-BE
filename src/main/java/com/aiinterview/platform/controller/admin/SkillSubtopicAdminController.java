@@ -46,6 +46,7 @@ public class SkillSubtopicAdminController {
 
     /** POST /api/v1/admin/subtopics/{id}/promote — AI_SUGGESTED → ADMIN */
     @PostMapping("/subtopics/{id}/promote")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<SkillSubtopicResponse>> promoteSubtopic(@PathVariable Long id) {
         return ResponseEntity.ok(ApiResponse.success("Đã promote subtopic",
                 questionSetAdminService.promoteSubtopic(id)));
@@ -53,6 +54,7 @@ public class SkillSubtopicAdminController {
 
     /** POST /api/v1/admin/subtopics/{id}/merge — gộp nhãn AI về subtopic chính thức */
     @PostMapping("/subtopics/{id}/merge")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<SkillSubtopicResponse>> mergeSubtopic(
             @PathVariable Long id,
             @Valid @RequestBody SubtopicMergeRequest request) {

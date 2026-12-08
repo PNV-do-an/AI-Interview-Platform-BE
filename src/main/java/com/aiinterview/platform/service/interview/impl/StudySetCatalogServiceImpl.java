@@ -149,6 +149,7 @@ public class StudySetCatalogServiceImpl implements StudySetCatalogService {
                 .setId(set.getId())
                 .setName(set.getSetName())
                 .theme(set.getTheme())
+                .topic(set.getTheme())
                 .subtopicKey(subtopic == null ? null : subtopic.getSubtopicKey())
                 .subtopicName(subtopic == null ? null : subtopic.getSubtopicName())
                 .difficulty(set.getDifficulty())

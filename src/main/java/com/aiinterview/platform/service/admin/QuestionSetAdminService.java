@@ -2,12 +2,15 @@ package com.aiinterview.platform.service.admin;
 
 import com.aiinterview.platform.model.dto.request.AdminQuestionCreateRequest;
 import com.aiinterview.platform.model.dto.request.AdminQuestionSetCreateRequest;
+import com.aiinterview.platform.model.dto.request.AdminQuestionSetUpdateRequest;
+import com.aiinterview.platform.model.dto.request.AdminQuestionUpdateRequest;
 import com.aiinterview.platform.model.dto.request.SubtopicUpdateRequest;
 import com.aiinterview.platform.model.dto.response.AdminQuestionResponse;
 import com.aiinterview.platform.model.dto.response.AdminQuestionSetResponse;
 import com.aiinterview.platform.model.dto.response.QuestionDuplicateResponse;
 import com.aiinterview.platform.model.dto.response.SkillSubtopicResponse;
 import com.aiinterview.platform.model.dto.response.SubtopicCoverageResponse;
+import com.aiinterview.platform.model.dto.response.SubtopicSuggestionResponse;
 import com.aiinterview.platform.model.enums.DifficultyLevel;
 import com.aiinterview.platform.model.enums.QuestionReviewStatus;
 import com.aiinterview.platform.model.enums.QuestionSetScope;
@@ -37,6 +40,12 @@ public interface QuestionSetAdminService {
     /** §7.7 — chi tiết bộ: câu + cảnh báo trùng chéo. */
     AdminQuestionSetResponse getSet(Long setId);
 
+    AdminQuestionSetResponse updateSet(Long setId, AdminQuestionSetUpdateRequest request);
+
+    void deleteSet(Long setId);
+
+    AdminQuestionResponse updateQuestion(Long setId, Long questionId, AdminQuestionUpdateRequest request);
+
     /** §7.7 — duyệt / từ chối một câu. */
     AdminQuestionResponse updateQuestionReviewStatus(Long setId, Long questionId,
                                                      QuestionReviewStatus reviewStatus);
@@ -49,6 +58,8 @@ public interface QuestionSetAdminService {
 
     /** §7.9 — upsert taxonomy subtopic do admin khai báo. */
     List<SkillSubtopicResponse> saveSubtopics(String skillKey, List<SubtopicUpdateRequest.Item> items);
+
+    List<SubtopicSuggestionResponse> suggestSubtopics(String skillKey, String language);
 
     /** §7.9 — đổi tên hiển thị, giữ nguyên {@code subtopic_key}. */
     SkillSubtopicResponse renameSubtopic(Long id, String name);

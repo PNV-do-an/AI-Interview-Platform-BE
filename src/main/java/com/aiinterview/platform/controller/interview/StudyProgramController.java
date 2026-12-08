@@ -28,7 +28,7 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/study")
-@PreAuthorize("isAuthenticated()")
+@PreAuthorize("hasRole('USER')")
 @RequiredArgsConstructor
 public class StudyProgramController {
 

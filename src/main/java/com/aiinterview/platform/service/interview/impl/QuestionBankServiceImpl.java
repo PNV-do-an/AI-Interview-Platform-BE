@@ -59,6 +59,19 @@ public class QuestionBankServiceImpl implements QuestionBankService {
     @Override
     public AcquireResult acquire(String position, String skillTag, DifficultyLevel difficulty,
                                  QuestionType type, String language, int needed, Long userId) {
+        return acquireInternal(position, skillTag, difficulty, type, language, needed, null, userId);
+    }
+
+    @Override
+    public AcquireResult acquireWithFocus(String position, String skillTag, DifficultyLevel difficulty,
+                                           QuestionType type, String language, int needed,
+                                           String focus, Long userId) {
+        return acquireInternal(position, skillTag, difficulty, type, language, needed, focus, userId);
+    }
+
+    private AcquireResult acquireInternal(String position, String skillTag, DifficultyLevel difficulty,
+                                          QuestionType type, String language, int needed,
+                                          String focus, Long userId) {
         if (needed <= 0) {
             return AcquireResult.empty(needed);
         }
@@ -73,7 +86,7 @@ public class QuestionBankServiceImpl implements QuestionBankService {
 
         int generated = 0;
         if (picked.size() < needed && canGrowCell(skillKey, difficulty, type, cellLanguage)) {
-            generated = topUp(picked, servedSetIds, skillTag, skillKey, difficulty, type, cellLanguage, needed, userId);
+            generated = topUp(picked, servedSetIds, skillTag, skillKey, difficulty, type, cellLanguage, needed, focus, userId);
         }
 
         rotationService.markServed(userId, servedSetIds);
@@ -235,11 +248,12 @@ public class QuestionBankServiceImpl implements QuestionBankService {
      * cùng cell — dùng lại bộ của họ thay vì làm hỏng cả request (§7.2 bước 4).</p>
      */
     private int topUp(List<Question> picked, List<Long> servedSetIds, String skillTag, String skillKey,
-                      DifficultyLevel difficulty, QuestionType type, String language, int needed, Long userId) {
+                      DifficultyLevel difficulty, QuestionType type, String language, int needed,
+                      String focus, Long userId) {
         int before = picked.size();
         try {
             FreshSet fresh = createSet(skillTag, skillKey, difficulty, type, language,
-                    targetSize(needed - picked.size()), QuestionSetScope.STUDY, null, null);
+                    targetSize(needed - picked.size()), QuestionSetScope.STUDY, null, focus);
             mergeUnique(picked, fresh.questions(), needed);
             if (picked.size() > before) {
                 servedSetIds.add(0, fresh.set().getId());

@@ -61,7 +61,7 @@ import java.util.stream.Collectors;
 public class StudyProgramServiceImpl implements StudyProgramService {
 
     /** Trần số topic của một program (spec §7.10: 1–5 skill). */
-    private static final int MAX_SKILLS_PER_PROGRAM = 5;
+    private static final int MAX_SKILLS_PER_PROGRAM = 1;
 
     private final UserCvRepository userCvRepository;
     private final StudyProgramRepository programRepository;
@@ -99,6 +99,7 @@ public class StudyProgramServiceImpl implements StudyProgramService {
         String position = resolvePosition(request, cvData);
         List<SkillPlan> plans = resolveSkillPlans(request.getSkills());
         int perTopic = resolveQuestionsPerTopic(request);
+        String gapFocus = resolveGapFocus(request.getGapSkills());
 
         ProgramType programType = request.getProgramType() == null ? ProgramType.STUDY : request.getProgramType();
 
@@ -120,7 +121,7 @@ public class StudyProgramServiceImpl implements StudyProgramService {
 
         int order = 1;
         for (SkillPlan plan : plans) {
-            createTopic(user, program, plan, order++, perTopic, position);
+            createTopic(user, program, plan, order++, perTopic, position, gapFocus);
         }
 
         program.setTotalTopics(plans.size());
@@ -129,12 +130,15 @@ public class StudyProgramServiceImpl implements StudyProgramService {
 
     /** Cấp câu cho một skill rồi ghi topic + bản copy trong một TX ngắn (§7.2 mốc 3). */
     private StudyTopic createTopic(User user, StudyProgram program, SkillPlan plan, int order,
-                                   int perTopic, String position) {
+                                   int perTopic, String position, String gapFocus) {
         // Mốc 1 + 2: chọn câu trong cell, chỉ gọi AI khi cell còn chỗ — KHÔNG giữ TX ở bước này.
         // User chọn bộ: cấp cả bộ đó (bỏ qua questionsPerTopic), không gọi AI, không bù bộ khác.
         AcquireResult acquired = plan.setId() == null
+                ? gapFocus == null
                 ? questionBankService.acquire(position, plan.skillName(), plan.difficulty(),
                         QuestionType.ESSAY, questionLanguage, perTopic, user.getId())
+                : questionBankService.acquireWithFocus(position, plan.skillName(), plan.difficulty(),
+                        QuestionType.ESSAY, questionLanguage, perTopic, gapFocus, user.getId())
                 : questionBankService.acquireFromStudy(position, plan.skillName(), plan.difficulty(),
                         QuestionType.ESSAY, questionLanguage, plan.setId(), user.getId());
 
@@ -469,13 +473,26 @@ public class StudyProgramServiceImpl implements StudyProgramService {
         return Math.max(1, Math.min(50, value));
     }
 
+    private String resolveGapFocus(List<String> gapSkills) {
+        if (gapSkills == null) {
+            return null;
+        }
+        String joined = gapSkills.stream()
+                .filter(value -> value != null && !value.isBlank())
+                .map(String::trim)
+                .distinct()
+                .limit(20)
+                .collect(Collectors.joining(", "));
+        return joined.isBlank() ? null : "Ưu tiên lỗ hổng kỹ năng/subtopic: " + joined;
+    }
+
     /**
      * Chuẩn hóa danh sách skill user chọn (spec §7.10): bắt buộc, 1–5 skill sau khi gộp,
      * skill trùng sau normalize gộp lại và giữ độ khó cao hơn.
      */
     private List<SkillPlan> resolveSkillPlans(List<GenerateProgramRequest.SkillSelection> skills) {
         if (skills == null || skills.isEmpty()) {
-            throw new BadRequestException("Hãy chọn ít nhất 1 kỹ năng muốn luyện tập");
+            throw new BadRequestException("Vui lòng chọn một chủ đề trước khi tạo chương trình");
         }
         Map<String, SkillPlan> merged = new LinkedHashMap<>();
         for (GenerateProgramRequest.SkillSelection selection : skills) {
@@ -499,7 +516,7 @@ public class StudyProgramServiceImpl implements StudyProgramService {
             throw new BadRequestException("Tên kỹ năng không hợp lệ");
         }
         if (merged.size() > MAX_SKILLS_PER_PROGRAM) {
-            throw new BadRequestException("Chỉ chọn tối đa " + MAX_SKILLS_PER_PROGRAM + " kỹ năng");
+            throw new BadRequestException("Mỗi lần chỉ được tạo chương trình từ một chủ đề");
         }
         return List.copyOf(merged.values());
     }

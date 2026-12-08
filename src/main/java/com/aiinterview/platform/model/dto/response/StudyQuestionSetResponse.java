@@ -28,6 +28,9 @@ public class StudyQuestionSetResponse {
 
     private String theme;
 
+    /** Alias rõ nghĩa cho FE: chủ đề/bối cảnh của bộ câu hỏi. */
+    private String topic;
+
     private String subtopicKey;
 
     private String subtopicName;

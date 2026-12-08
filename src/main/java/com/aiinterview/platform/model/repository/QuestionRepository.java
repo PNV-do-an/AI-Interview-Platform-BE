@@ -52,6 +52,8 @@ public interface QuestionRepository extends JpaRepository<Question, Long>, JpaSp
     /** Chặn trùng khi admin thêm câu thủ công (spec §7.4). */
     boolean existsBySkillKeyAndContentKey(String skillKey, String contentKey);
 
+    boolean existsBySkillKeyAndContentKeyAndIdNot(String skillKey, String contentKey, Long id);
+
     Optional<Question> findByIdAndSetId(Long id, Long setId);
 
     /**

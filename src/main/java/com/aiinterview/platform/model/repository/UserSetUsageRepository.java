@@ -15,4 +15,6 @@ public interface UserSetUsageRepository extends JpaRepository<UserSetUsage, Long
     List<UserSetUsage> findByUserId(Long userId);
 
     List<UserSetUsage> findBySetId(Long setId);
+
+    boolean existsBySetId(Long setId);
 }
