@@ -11,6 +11,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -80,6 +81,13 @@ public class AdminAiPricingController {
             throw new BadRequestException("priceMicroPerUnit phải là số nguyên không âm");
         }
         if (micro < 0) throw new BadRequestException("priceMicroPerUnit không được âm");
+        BigDecimal providerPrice = decimal(body, "providerPriceUsdPerMillion");
+        if (providerPrice != null && providerPrice.signum() < 0) {
+            throw new BadRequestException("providerPriceUsdPerMillion không được âm");
+        }
+        String currency = text(body, "currency");
+        if (currency.isBlank()) currency = "USD";
+        if (currency.length() > 3) throw new BadRequestException("currency tối đa 3 ký tự");
         Instant effectiveFrom;
         try {
             effectiveFrom = Instant.parse(text(body, "effectiveFrom"));
@@ -90,8 +98,22 @@ public class AdminAiPricingController {
         price.setModel(model.trim());
         price.setUnit(unit);
         price.setPriceMicroPerUnit(micro);
+        price.setProviderPriceUsdPerMillion(providerPrice);
+        price.setCurrency(currency.toUpperCase());
+        price.setPricingSource(text(body, "pricingSource"));
+        price.setPricingNotes(text(body, "pricingNotes"));
         price.setEffectiveFrom(effectiveFrom);
         return price;
+    }
+
+    private BigDecimal decimal(Map<String, Object> body, String key) {
+        Object value = body.get(key);
+        if (value == null || String.valueOf(value).isBlank()) return null;
+        try {
+            return new BigDecimal(String.valueOf(value));
+        } catch (RuntimeException e) {
+            throw new BadRequestException(key + " phải là số không âm");
+        }
     }
 
     private String text(Map<String, Object> body, String key) {

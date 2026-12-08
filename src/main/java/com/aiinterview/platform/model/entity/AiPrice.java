@@ -41,6 +41,20 @@ public class AiPrice {
     @Column(name = "price_micro_per_unit", nullable = false)
     private Long priceMicroPerUnit;
 
+    /** Giá niêm yết thật của provider, theo một triệu token hoặc một đơn vị của unit. */
+    @Column(name = "provider_price_usd_per_million", precision = 18, scale = 6)
+    private java.math.BigDecimal providerPriceUsdPerMillion;
+
+    @Column(length = 3, nullable = false)
+    @Builder.Default
+    private String currency = "USD";
+
+    @Column(name = "pricing_source", length = 500)
+    private String pricingSource;
+
+    @Column(name = "pricing_notes", length = 500)
+    private String pricingNotes;
+
     @Column(name = "effective_from", nullable = false)
     private Instant effectiveFrom;
 
