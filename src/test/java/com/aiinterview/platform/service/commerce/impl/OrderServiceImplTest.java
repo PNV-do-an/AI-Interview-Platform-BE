@@ -12,6 +12,10 @@ import com.aiinterview.platform.model.enums.Role;
 import com.aiinterview.platform.model.repository.OrderRepository;
 import com.aiinterview.platform.model.repository.ServicePackageRepository;
 import com.aiinterview.platform.service.infra.EmailService;
+import com.aiinterview.platform.model.entity.PayosTransaction;
+import com.aiinterview.platform.model.enums.PayosPurpose;
+import com.aiinterview.platform.model.repository.PayosTransactionRepository;
+import com.aiinterview.platform.service.payment.impl.PayosCancellationClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -45,6 +49,8 @@ class OrderServiceImplTest {
     private OrderRepository orderRepository;
     private ServicePackageRepository servicePackageRepository;
     private EmailService emailService;
+    private PayosTransactionRepository payosRepository;
+    private PayosCancellationClient cancellationClient;
 
     private User buyer;
     private User otherBuyer;
@@ -55,7 +61,12 @@ class OrderServiceImplTest {
         orderRepository = mock(OrderRepository.class);
         servicePackageRepository = mock(ServicePackageRepository.class);
         emailService = mock(EmailService.class);
-        service = new OrderServiceImpl(orderRepository, servicePackageRepository, emailService);
+        payosRepository = mock(PayosTransactionRepository.class);
+        cancellationClient = mock(PayosCancellationClient.class);
+        service = new OrderServiceImpl(orderRepository, servicePackageRepository, emailService,
+                payosRepository, cancellationClient);
+        when(orderRepository.findByIdForUpdate(ORDER_ID))
+                .thenAnswer(invocation -> orderRepository.findById(ORDER_ID));
 
         // 3 vai: chu don, nguoi mua khac (test quyen), staff (duoc xem moi don)
         buyer = user(20L, "candidate@example.com", "Candidate User", Role.ROLE_USER);
@@ -63,6 +74,51 @@ class OrderServiceImplTest {
         staff = user(2L, "staff@example.com", "Staff User", Role.ROLE_STAFF);
 
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    }
+
+    @Test
+    void cancel_allPaymentLinksCancelled_cancelsOrder() {
+        Order order = order(buyer, OrderStatus.PENDING);
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
+        PayosTransaction first = PayosTransaction.builder().orderCode(100L).build();
+        PayosTransaction second = PayosTransaction.builder().orderCode(101L).build();
+        when(payosRepository.findByPurposeAndReferenceIdOrderByIdAsc(PayosPurpose.ORDER, ORDER_ID))
+                .thenReturn(List.of(first, second));
+        when(cancellationClient.cancel(any())).thenReturn(PayosCancellationClient.Outcome.CANCELLED);
+
+        service.cancel(buyer, ORDER_ID);
+
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+        verify(cancellationClient).cancel(first);
+        verify(cancellationClient).cancel(second);
+    }
+
+    @Test
+    void cancel_providerPaid_recordsPaymentAndRejectsCancellation() {
+        Order order = order(buyer, OrderStatus.PENDING);
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
+        PayosTransaction payment = PayosTransaction.builder().orderCode(100L).build();
+        when(payosRepository.findByPurposeAndReferenceIdOrderByIdAsc(PayosPurpose.ORDER, ORDER_ID))
+                .thenReturn(List.of(payment));
+        when(cancellationClient.cancel(payment)).thenReturn(PayosCancellationClient.Outcome.PAID);
+
+        assertThatThrownBy(() -> service.cancel(buyer, ORDER_ID))
+                .isInstanceOf(OrderServiceImpl.AlreadyPaidCancellationException.class);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PAID);
+    }
+
+    @Test
+    void cancel_unverifiedProvider_keepsOrderPending() {
+        Order order = order(buyer, OrderStatus.PENDING);
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
+        PayosTransaction payment = PayosTransaction.builder().orderCode(100L).build();
+        when(payosRepository.findByPurposeAndReferenceIdOrderByIdAsc(PayosPurpose.ORDER, ORDER_ID))
+                .thenReturn(List.of(payment));
+        when(cancellationClient.cancel(payment)).thenThrow(new BadRequestException("unverified"));
+
+        assertThatThrownBy(() -> service.cancel(buyer, ORDER_ID)).isInstanceOf(BadRequestException.class);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING);
+        verify(orderRepository, never()).save(any());
     }
 
     @Test

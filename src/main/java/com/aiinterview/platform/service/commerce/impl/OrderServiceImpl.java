@@ -13,6 +13,9 @@ import com.aiinterview.platform.model.repository.OrderRepository;
 import com.aiinterview.platform.model.repository.ServicePackageRepository;
 import com.aiinterview.platform.service.infra.EmailService;
 import com.aiinterview.platform.service.commerce.OrderService;
+import com.aiinterview.platform.model.repository.PayosTransactionRepository;
+import com.aiinterview.platform.model.enums.PayosPurpose;
+import com.aiinterview.platform.service.payment.impl.PayosCancellationClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -31,6 +34,14 @@ public class OrderServiceImpl implements OrderService {
     private final OrderRepository orderRepository;
     private final ServicePackageRepository servicePackageRepository;
     private final EmailService emailService;
+    private final PayosTransactionRepository payosTransactionRepository;
+    private final PayosCancellationClient payosCancellationClient;
+
+    public static class AlreadyPaidCancellationException extends BadRequestException {
+        public AlreadyPaidCancellationException() {
+            super("Don hang da thanh toan, khong the huy");
+        }
+    }
 
     @Override
     @Transactional
@@ -57,7 +68,7 @@ public class OrderServiceImpl implements OrderService {
     @Override
     @Transactional
     public OrderResponse markPaidFromGateway(Long orderId) {
-        Order order = orderRepository.findById(orderId)
+        Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng"));
         if (order.getStatus() == OrderStatus.PAID) {
             return OrderResponse.from(order);
@@ -87,11 +98,21 @@ public class OrderServiceImpl implements OrderService {
     }
 
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = AlreadyPaidCancellationException.class)
     public OrderResponse cancel(User buyer, Long orderId) {
         Order order = ownOrder(buyer, orderId);
         if (order.getStatus() != OrderStatus.PENDING) {
             throw new BadRequestException("Chỉ đơn hàng ở trạng thái chờ thanh toán mới có thể hủy");
+        }
+        // The order lock also serializes creation of new links and gateway confirmation.
+        var payments = payosTransactionRepository
+                .findByPurposeAndReferenceIdOrderByIdAsc(PayosPurpose.ORDER, orderId);
+        for (var payment : payments) {
+            if (payosCancellationClient.cancel(payment) == PayosCancellationClient.Outcome.PAID) {
+                markPaidFromGateway(orderId);
+                // Commit the observed payment even though the cancellation request is rejected.
+                throw new AlreadyPaidCancellationException();
+            }
         }
         order.setStatus(OrderStatus.CANCELLED);
         return OrderResponse.from(orderRepository.save(order));
@@ -125,7 +146,7 @@ public class OrderServiceImpl implements OrderService {
     }
 
     private Order ownOrder(User buyer, Long orderId) {
-        Order order = orderRepository.findById(orderId)
+        Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng"));
         if (!order.getUser().getId().equals(buyer.getId())) {
             throw new BadRequestException("Bạn không phải chủ sở hữu đơn hàng này");
