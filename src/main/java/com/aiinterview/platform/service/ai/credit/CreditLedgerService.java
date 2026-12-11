@@ -61,7 +61,7 @@ public class CreditLedgerService {
     private final AiCreditProperties properties;
     private final LegacyAiCreditMigrationService legacyMigrationService;
 
-    @Autowired
+
     public CreditLedgerService(AiCreditBalanceRepository balanceRepository,
                                 AiCreditPeriodRepository periodRepository,
                                 AiCreditTxRepository txRepository,
@@ -69,6 +69,7 @@ public class CreditLedgerService {
         this(balanceRepository, periodRepository, txRepository, properties, null);
     }
 
+    @Autowired
     public CreditLedgerService(AiCreditBalanceRepository balanceRepository,
                                 AiCreditPeriodRepository periodRepository,
                                 AiCreditTxRepository txRepository,
