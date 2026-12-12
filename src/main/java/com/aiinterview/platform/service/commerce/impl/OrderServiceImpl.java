@@ -19,6 +19,9 @@ import com.aiinterview.platform.service.payment.impl.PayosCancellationClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -138,11 +141,13 @@ public class OrderServiceImpl implements OrderService {
     }
 
     @Override
-    public List<OrderResponse> getAllOrders() {
-        return orderRepository.findAll().stream()
-                .sorted((a, b) -> b.getCreatedAt().compareTo(a.getCreatedAt()))
-                .map(OrderResponse::from)
-                .toList();
+    @Transactional(readOnly = true)
+    public Page<OrderResponse> getAllOrders(int page, int size) {
+        if (page < 0 || size < 1 || size > 100) {
+            throw new BadRequestException("page must be nonnegative and size must be between 1 and 100");
+        }
+        return orderRepository.findAll(PageRequest.of(page, size,
+                Sort.by(Sort.Direction.DESC, "createdAt", "id"))).map(OrderResponse::from);
     }
 
     private Order ownOrder(User buyer, Long orderId) {

@@ -20,6 +20,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -293,7 +298,7 @@ class OrderServiceImplTest {
 
     @Test
     @DisplayName("GET /orders (admin) sap xep moi nhat truoc")
-    void getAllOrders_sortsNewestFirst() {
+    void getAllOrders_usesBoundedDatabasePage() {
         // Arrange: repository tra ve thu tu cu -> moi
         Order older = order(buyer, OrderStatus.PAID);
         older.setCreatedAt(LocalDateTime.now().minusHours(3));
@@ -301,13 +306,26 @@ class OrderServiceImplTest {
         Order newer = order(buyer, OrderStatus.PENDING);
         newer.setCreatedAt(LocalDateTime.now());
         newer.setPackageName("Moi");
-        when(orderRepository.findAll()).thenReturn(List.of(older, newer));
+        PageRequest window = PageRequest.of(1, 2, Sort.by(Sort.Direction.DESC, "createdAt", "id"));
+        when(orderRepository.findAll(window)).thenReturn(new PageImpl<>(List.of(newer, older), window, 5));
 
         // Act
-        List<OrderResponse> orders = service.getAllOrders();
+        Page<OrderResponse> orders = service.getAllOrders(1, 2);
 
         // Assert: service tu sap xep lai — don moi dung dau
-        assertThat(orders).extracting(OrderResponse::getPackageName).containsExactly("Moi", "Cu");
+        assertThat(orders.getContent()).extracting(OrderResponse::getPackageName).containsExactly("Moi", "Cu");
+        assertThat(orders.getTotalElements()).isEqualTo(5);
+        assertThat(orders.getNumber()).isEqualTo(1);
+        verify(orderRepository).findAll(window);
+        verify(orderRepository, never()).findAll();
+    }
+
+    @Test
+    void getAllOrders_rejectsInvalidPageSizesBeforeQuerying() {
+        assertThatThrownBy(() -> service.getAllOrders(-1, 20)).isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.getAllOrders(0, 0)).isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.getAllOrders(0, 101)).isInstanceOf(BadRequestException.class);
+        verify(orderRepository, never()).findAll(any(Pageable.class));
     }
 
     @Test
