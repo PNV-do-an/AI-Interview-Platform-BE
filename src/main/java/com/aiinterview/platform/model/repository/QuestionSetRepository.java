@@ -20,6 +20,8 @@ public interface QuestionSetRepository extends JpaRepository<QuestionSet, Long> 
     /** Dùng khi sinh set_name và khi race làm UNIQUE(set_name) ném lỗi. */
     Optional<QuestionSet> findBySetName(String setName);
 
+    Optional<QuestionSet> findBySetNameAndIdNot(String setName, Long id);
+
     /** Số bộ hiện có của cell — đầu vào của set_name "<Level> <Skill> <n>". */
     long countBySkillKeyAndDifficultyAndQuestionTypeAndLanguage(
             String skillKey, DifficultyLevel difficulty, QuestionType questionType, String language);

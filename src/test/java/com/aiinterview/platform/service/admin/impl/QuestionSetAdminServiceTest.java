@@ -20,7 +20,9 @@ import com.aiinterview.platform.model.repository.QuestionRepository;
 import com.aiinterview.platform.model.repository.QuestionSetRepository;
 import com.aiinterview.platform.model.repository.SkillSubtopicRepository;
 import com.aiinterview.platform.model.repository.UserRepository;
+import com.aiinterview.platform.model.repository.UserSetUsageRepository;
 import com.aiinterview.platform.service.interview.QuestionSetService;
+import com.aiinterview.platform.service.infra.OpenAiClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -69,7 +71,7 @@ class QuestionSetAdminServiceTest {
         skillSubtopicRepository = mock(SkillSubtopicRepository.class);
         service = new QuestionSetAdminServiceImpl(questionRepository, questionSetRepository, skillSubtopicRepository,
                 mock(QuestionSetService.class), new StudyQuestionSetProperties(), mock(UserRepository.class),
-                new ObjectMapper(), transactionTemplate());
+                mock(UserSetUsageRepository.class), new ObjectMapper(), transactionTemplate(), mock(OpenAiClient.class));
     }
 
     @Test
