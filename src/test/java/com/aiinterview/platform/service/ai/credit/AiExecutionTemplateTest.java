@@ -4,6 +4,7 @@ import com.aiinterview.platform.common.exception.AiCreditInsufficientException;
 import com.aiinterview.platform.common.exception.AiInvalidOutputException;
 import com.aiinterview.platform.common.exception.AiRateLimitExceededException;
 import com.aiinterview.platform.common.exception.AiUpstreamException;
+import com.aiinterview.platform.config.AIConfig;
 import com.aiinterview.platform.config.AiCreditProperties;
 import com.aiinterview.platform.model.dto.response.CvParseResponse;
 import com.aiinterview.platform.model.entity.AiCreditBalance;
@@ -19,6 +20,7 @@ import com.aiinterview.platform.model.repository.AiCreditTxRepository;
 import com.aiinterview.platform.model.repository.AiFeatureConfigRepository;
 import com.aiinterview.platform.model.repository.AiPriceRepository;
 import com.aiinterview.platform.model.repository.AiUsageLogRepository;
+import com.aiinterview.platform.service.admin.AiRuntimeSettings;
 import com.aiinterview.platform.service.ai.credit.handler.ExtractJdSkillsHandler;
 import com.aiinterview.platform.service.ai.credit.handler.ScanCvTextHandler;
 import com.aiinterview.platform.service.ai.credit.model.AiCompletionRequest;
@@ -79,6 +81,8 @@ class AiExecutionTemplateTest {
     private CreditLedgerService ledgerService;
     private OpenAiClient openAiClient;
     private AiRateLimiter rateLimiter;
+    private AiRuntimeSettings aiRuntimeSettings;
+    private AIConfig aiConfig;
 
     private AiExecutionTemplate template;
     private CvHandler handler;
@@ -121,13 +125,18 @@ class AiExecutionTemplateTest {
         AiUsageLogService usageLogService = new AiUsageLogService(usageLogRepository);
         openAiClient = mock(OpenAiClient.class);
         rateLimiter = new AiRateLimiter(properties);
+        aiRuntimeSettings = mock(AiRuntimeSettings.class);
+        when(aiRuntimeSettings.promptConfig()).thenReturn("");
+        when(aiRuntimeSettings.evaluatorModel()).thenReturn("SMART_EVALUATOR_V2_5");
+        aiConfig = new AIConfig();
+        aiConfig.setModel("gpt-4o-mini");
         handler = new CvHandler(new AiResponseValidator(new ObjectMapper()));
         AiResponseValidator validator = new AiResponseValidator(new ObjectMapper());
         scanCvTextHandler = new ScanCvTextHandler(validator);
         ExtractJdSkillsHandler extractJdSkillsHandler = new ExtractJdSkillsHandler(validator);
 
         template = new AiExecutionTemplate(featureConfigService, pricingService, ledgerService,
-                openAiClient, usageLogService, rateLimiter,
+                openAiClient, usageLogService, rateLimiter, aiRuntimeSettings, aiConfig,
                 List.of(handler, scanCvTextHandler, extractJdSkillsHandler));
 
         stubLedgerRepositories();
@@ -352,6 +361,45 @@ class AiExecutionTemplateTest {
                 .contains(cvRaw)
                 .contains("Lần trước output không hợp lệ")
                 .contains("skills");
+    }
+
+    @Test
+    void appendsAdminPromptToTheFeatureSystemPrompt() {
+        // Arrange
+        stubFeature("ENFORCE", 1);
+        seedBalance(GRANT, 0L);
+        when(aiRuntimeSettings.promptConfig()).thenReturn("Luôn trả lời bằng tiếng Việt");
+        when(openAiClient.complete(any())).thenReturn(response("{\"name\":\"ok\"}", usage(10, 10)));
+
+        // Act
+        template.execute(FEATURE, "cv-text", "req-prompt", null);
+
+        // Assert: prompt cấu hình nối thêm, không thay prompt của feature
+        ArgumentCaptor<AiCompletionRequest> captor = ArgumentCaptor.forClass(AiCompletionRequest.class);
+        verify(openAiClient).complete(captor.capture());
+        assertThat(captor.getValue().getSystemPrompt())
+                .startsWith(SYSTEM_PROMPT)
+                .contains("Luôn trả lời bằng tiếng Việt");
+    }
+
+    @Test
+    void usesGpt4oForEvaluationFeatureWhenAdminPicksEnterpriseEvaluator() {
+        // Arrange: feature chấm điểm + evaluator GPT4O_ENTERPRISE trên provider openai
+        String evalFeature = "AI_INTERVIEW_EVALUATE";
+        stubFeature(evalFeature, "ENFORCE", 1, SYSTEM_PROMPT, true);
+        seedBalance(GRANT, 0L);
+        when(aiRuntimeSettings.evaluatorModel()).thenReturn("GPT4O_ENTERPRISE");
+        when(openAiClient.complete(any())).thenReturn(response("{\"name\":\"ok\"}", usage(10, 10)));
+
+        // Act: dùng handler có sẵn làm handler chấm điểm
+        template.execute(evalFeature, "cv-text", "req-eval", null, handler);
+
+        // Assert: request và usage log đều ghi model thực tế đã gọi
+        ArgumentCaptor<AiCompletionRequest> captor = ArgumentCaptor.forClass(AiCompletionRequest.class);
+        verify(openAiClient).complete(captor.capture());
+        assertThat(captor.getValue().getModel()).isEqualTo("gpt-4o");
+        assertThat(usageLogs).hasSize(1);
+        assertThat(usageLogs.get(0).getModel()).isEqualTo("gpt-4o");
     }
 
     @Test

@@ -1,40 +1,66 @@
 package com.aiinterview.platform.service.admin.impl;
 
 import com.aiinterview.platform.common.exception.SettingsValidationException;
+import com.aiinterview.platform.config.AIConfig;
 import com.aiinterview.platform.model.dto.response.AdminSettingsResponse;
+import com.aiinterview.platform.model.dto.response.AiHealthResponse;
+import com.aiinterview.platform.model.dto.response.PublicSettingsResponse;
+import com.aiinterview.platform.model.dto.response.SettingsLogoResponse;
 import com.aiinterview.platform.model.entity.AdminAuditLog;
 import com.aiinterview.platform.model.entity.SystemSetting;
 import com.aiinterview.platform.model.entity.User;
 import com.aiinterview.platform.model.enums.AuditAction;
 import com.aiinterview.platform.model.enums.SettingDefinition;
 import com.aiinterview.platform.model.repository.AdminAuditLogRepository;
+import com.aiinterview.platform.model.repository.AiUsageLogRepository;
 import com.aiinterview.platform.model.repository.SystemSettingRepository;
 import com.aiinterview.platform.model.repository.UserRepository;
 import com.aiinterview.platform.security.utils.SecurityUtils;
 import com.aiinterview.platform.service.admin.AdminSettingsService;
+import com.aiinterview.platform.service.admin.AiRuntimeSettings;
+import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.HikariPoolMXBean;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import javax.sql.DataSource;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class AdminSettingsServiceImpl implements AdminSettingsService {
 
     private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+    private static final Pattern LOGO_DATA_URL = Pattern.compile(
+            "^data:image/(png|jpe?g|webp|svg\\+xml);base64,([A-Za-z0-9+/=\\s]+)$",
+            Pattern.CASE_INSENSITIVE);
     private static final int MAX_PLATFORM_NAME_LENGTH = 100;
     private static final int MAX_PROMPT_LENGTH = 2000;
+    private static final int MAX_LOGO_BYTES = 2 * 1024 * 1024;
+    private static final String LOGO_KEY = "general.logoUrl";
+    private static final int HEALTH_WINDOW_HOURS = 24;
 
     private final SystemSettingRepository settingRepository;
     private final AdminAuditLogRepository auditLogRepository;
     private final UserRepository userRepository;
+    private final AiRuntimeSettings aiRuntimeSettings;
+    private final AiUsageLogRepository aiUsageLogRepository;
+    private final AIConfig aiConfig;
+    private final DataSource dataSource;
+
+    @Value("${app.version:2.5.4}")
+    private String appVersion;
 
     @Override
     @Transactional(readOnly = true)
@@ -94,11 +120,7 @@ public class AdminSettingsServiceImpl implements AdminSettingsService {
         }
         if (!toWrite.isEmpty()) {
             for (Map.Entry<String, String> entry : toWrite.entrySet()) {
-                SystemSetting row = settingRepository.findBySettingKey(entry.getKey())
-                        .orElseGet(() -> SystemSetting.builder().settingKey(entry.getKey()).build());
-                row.setSettingValue(entry.getValue());
-                row.setUpdatedBy(admin.getEmail());
-                settingRepository.save(row);
+                persistSetting(entry.getKey(), entry.getValue(), admin);
             }
             auditLogRepository.save(AdminAuditLog.builder()
                     .adminId(admin.getId())
@@ -107,8 +129,133 @@ public class AdminSettingsServiceImpl implements AdminSettingsService {
                     .detail("Cập nhật cấu hình: " + String.join(", ", toWrite.keySet()))
                     .succeeded(true)
                     .build());
+            // Tham số AI vừa đổi phải có hiệu lực ngay cho phiên phỏng vấn kế tiếp.
+            aiRuntimeSettings.clearCache();
         }
         return getSettings();
+    }
+
+    // ── logo ────────────────────────────────────────────────────────────────
+
+    @Override
+    @Transactional(readOnly = true)
+    public SettingsLogoResponse getLogo() {
+        return settingRepository.findBySettingKey(LOGO_KEY)
+                .map(row -> SettingsLogoResponse.builder()
+                        .logoUrl(blankToNull(row.getSettingValue()))
+                        .updatedAt(row.getUpdatedAt())
+                        .updatedBy(row.getUpdatedBy())
+                        .build())
+                .orElseGet(() -> SettingsLogoResponse.builder().build());
+    }
+
+    @Override
+    @Transactional
+    public SettingsLogoResponse updateLogo(String dataUrl) {
+        String normalized = dataUrl == null ? "" : dataUrl.trim();
+        Map<String, String> violations = new LinkedHashMap<>();
+        if (normalized.isEmpty()) {
+            violations.put("logoUrl", "Logo không được để trống");
+        } else {
+            Matcher matcher = LOGO_DATA_URL.matcher(normalized);
+            if (!matcher.matches()) {
+                violations.put("logoUrl", "Logo phải là ảnh PNG, JPG, WEBP hoặc SVG dạng data URL base64");
+            } else if (base64DecodedLength(matcher.group(2)) > MAX_LOGO_BYTES) {
+                violations.put("logoUrl", "Logo tối đa 2MB");
+            }
+        }
+        if (!violations.isEmpty()) {
+            throw new SettingsValidationException(violations);
+        }
+
+        User admin = SecurityUtils.getCurrentUser(userRepository);
+        persistSetting(LOGO_KEY, normalized, admin);
+        auditLogRepository.save(AdminAuditLog.builder()
+                .adminId(admin.getId())
+                .adminEmail(admin.getEmail())
+                .action(AuditAction.UPDATE_SETTINGS.name())
+                .detail("Cập nhật logo hệ thống")
+                .succeeded(true)
+                .build());
+        return getLogo();
+    }
+
+    @Override
+    @Transactional
+    public void deleteLogo() {
+        User admin = SecurityUtils.getCurrentUser(userRepository);
+        settingRepository.findBySettingKey(LOGO_KEY).ifPresent(row -> {
+            settingRepository.delete(row);
+            auditLogRepository.save(AdminAuditLog.builder()
+                    .adminId(admin.getId())
+                    .adminEmail(admin.getEmail())
+                    .action(AuditAction.UPDATE_SETTINGS.name())
+                    .detail("Xóa logo hệ thống")
+                    .succeeded(true)
+                    .build());
+        });
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PublicSettingsResponse getPublicSettings() {
+        Map<String, String> stored = loadStoredValues();
+        String logoUrl = settingRepository.findBySettingKey(LOGO_KEY)
+                .map(SystemSetting::getSettingValue)
+                .filter(v -> v != null && !v.isBlank())
+                .orElse(null);
+        return PublicSettingsResponse.builder()
+                .platformName(text(stored, SettingDefinition.GENERAL_PLATFORM_NAME))
+                .defaultLanguage(text(stored, SettingDefinition.GENERAL_DEFAULT_LANGUAGE))
+                .timezone(text(stored, SettingDefinition.GENERAL_TIMEZONE))
+                .logoUrl(logoUrl)
+                .build();
+    }
+
+    // ── AI health ───────────────────────────────────────────────────────────
+
+    @Override
+    @Transactional(readOnly = true)
+    public AiHealthResponse getAiHealth() {
+        LocalDateTime since = LocalDateTime.now().minusHours(HEALTH_WINDOW_HOURS);
+        AiUsageLogRepository.UsageSummary summary = aiUsageLogRepository.summarizeSince(since);
+
+        long totalAttempts = summary == null ? 0L : summary.getTotalAttempts();
+        long success = summary == null || summary.getSuccessCount() == null ? 0L : summary.getSuccessCount();
+        Double avgLatency = summary == null ? null : summary.getAvgLatencyMs();
+        long inputTokens = summary == null || summary.getInputTokens() == null ? 0L : summary.getInputTokens();
+        long outputTokens = summary == null || summary.getOutputTokens() == null ? 0L : summary.getOutputTokens();
+        PoolStats pool = poolStats();
+
+        return AiHealthResponse.builder()
+                .providerConfigured(!isBlank(aiConfig.getApiKey()))
+                .provider(aiConfig.getProvider())
+                .model(aiConfig.getModel())
+                .evaluatorModel(aiRuntimeSettings.evaluatorModel())
+                .requestCount24h(summary == null ? 0L : summary.getRequestCount())
+                .successCount24h(success)
+                .failureCount24h(Math.max(0L, totalAttempts - success))
+                .avgLatencyMs24h(avgLatency == null || avgLatency.isNaN() ? null : avgLatency)
+                .inputTokens24h(inputTokens)
+                .outputTokens24h(outputTokens)
+                .dbPoolActive(pool.active())
+                .dbPoolIdle(pool.idle())
+                .dbPoolTotal(pool.total())
+                .interviewEnabled(aiRuntimeSettings.isInterviewEnabled())
+                .sttEnabled(aiRuntimeSettings.isSttEnabled())
+                .checkedAt(LocalDateTime.now())
+                .build();
+    }
+
+    private PoolStats poolStats() {
+        if (dataSource instanceof HikariDataSource hikari) {
+            HikariPoolMXBean mxBean = hikari.getHikariPoolMXBean();
+            if (mxBean != null) {
+                return new PoolStats(mxBean.getActiveConnections(), mxBean.getIdleConnections(),
+                        mxBean.getTotalConnections());
+            }
+        }
+        return new PoolStats(0, 0, 0);
     }
 
     // ── validation ───────────────────────────────────────────────────────────
@@ -176,6 +323,14 @@ public class AdminSettingsServiceImpl implements AdminSettingsService {
 
     // ── read helpers ─────────────────────────────────────────────────────────
 
+    private void persistSetting(String key, String value, User admin) {
+        SystemSetting row = settingRepository.findBySettingKey(key)
+                .orElseGet(() -> SystemSetting.builder().settingKey(key).build());
+        row.setSettingValue(value);
+        row.setUpdatedBy(admin.getEmail());
+        settingRepository.save(row);
+    }
+
     private Map<String, String> loadStoredValues() {
         List<String> keys = new ArrayList<>();
         for (SettingDefinition definition : SettingDefinition.values()) {
@@ -195,7 +350,11 @@ public class AdminSettingsServiceImpl implements AdminSettingsService {
                 author = row.getUpdatedBy();
             }
         }
-        return AdminSettingsResponse.Meta.builder().lastUpdatedAt(latest).lastUpdatedBy(author).build();
+        return AdminSettingsResponse.Meta.builder()
+                .lastUpdatedAt(latest)
+                .lastUpdatedBy(author)
+                .version(appVersion)
+                .build();
     }
 
     private static SettingDefinition definitionByKey(String flatKey) {
@@ -221,5 +380,28 @@ public class AdminSettingsServiceImpl implements AdminSettingsService {
         } catch (NumberFormatException e) {
             return Integer.parseInt(definition.getDefaultValue());
         }
+    }
+
+    private static int base64DecodedLength(String base64) {
+        int length = base64.length();
+        int padding = 0;
+        if (length > 0 && base64.charAt(length - 1) == '=') {
+            padding++;
+        }
+        if (length > 1 && base64.charAt(length - 2) == '=') {
+            padding++;
+        }
+        return (length * 3) / 4 - padding;
+    }
+
+    private static String blankToNull(String value) {
+        return isBlank(value) ? null : value;
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private record PoolStats(int active, int idle, int total) {
     }
 }

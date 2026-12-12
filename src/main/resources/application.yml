@@ -51,6 +51,8 @@ server:
   port: ${PORT:8080}
 
 app:
+  # Phiên bản hiển thị ở màn Cấu hình hệ thống (GET /admin/settings meta.version).
+  version: ${APP_VERSION:2.5.4}
   # Tài khoản test đã xác thực sẵn cho Postman. Luồng register thật cần Gmail API
   # (thiếu GMAIL_* thì EmailServiceImpl ném lỗi và transaction rollback -> 502),
   # nên chỉ bật ở stack local/docker, production để false.

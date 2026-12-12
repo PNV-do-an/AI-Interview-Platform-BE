@@ -1,5 +1,6 @@
 package com.aiinterview.platform.service.interview.impl;
 
+import com.aiinterview.platform.common.exception.AiFeatureDisabledException;
 import com.aiinterview.platform.common.exception.BadRequestException;
 import com.aiinterview.platform.common.exception.ForbiddenException;
 import com.aiinterview.platform.common.exception.ResourceNotFoundException;
@@ -10,6 +11,7 @@ import com.aiinterview.platform.model.dto.request.SubmitAnswerRequest;
 import com.aiinterview.platform.model.dto.response.InterviewAnswerResponse;
 import com.aiinterview.platform.model.dto.response.InterviewReportResponse;
 import com.aiinterview.platform.model.dto.response.InterviewResultResponse;
+import com.aiinterview.platform.model.dto.response.InterviewRuntimeConfigResponse;
 import com.aiinterview.platform.model.dto.response.InterviewSessionResponse;
 import com.aiinterview.platform.model.dto.response.InterviewTranscriptEntry;
 import com.aiinterview.platform.model.entity.InterviewAnswer;
@@ -27,6 +29,7 @@ import com.aiinterview.platform.model.repository.InterviewSessionRepository;
 import com.aiinterview.platform.model.repository.JobDescriptionRepository;
 import com.aiinterview.platform.service.interview.InterviewSeedService;
 import com.aiinterview.platform.service.interview.MockInterviewService;
+import com.aiinterview.platform.service.admin.AiRuntimeSettings;
 import com.aiinterview.platform.service.ai.AvatarReportEvaluator;
 import com.aiinterview.platform.service.ai.InterviewAiEngine;
 import lombok.RequiredArgsConstructor;
@@ -63,6 +66,7 @@ public class MockInterviewServiceImpl implements MockInterviewService {
     private final AvatarReportEvaluator avatarReportEvaluator;
     private final InterviewSeedService interviewSeedService;
     private final PlatformTransactionManager transactionManager;
+    private final AiRuntimeSettings aiRuntimeSettings;
 
     /**
      * Mở phiên phỏng vấn. Không bọc {@code @Transactional} ở đây: với phiên AVATAR có
@@ -71,9 +75,38 @@ public class MockInterviewServiceImpl implements MockInterviewService {
      */
     @Override
     public InterviewSessionResponse start(User candidate, StartInterviewRequest request) {
+        // Admin tắt AI Interview ⇒ 503 trước khi chạm DB/AI, không tạo phiên treo.
+        if (!aiRuntimeSettings.isInterviewEnabled()) {
+            throw AiFeatureDisabledException.disabled("AI_INTERVIEW");
+        }
         List<QuizQuestion> seeds = seedQuestions(candidate, request);
         return new TransactionTemplate(transactionManager)
-                .execute(status -> InterviewSessionResponse.from(persistNewSession(candidate, request, seeds), 0));
+                .execute(status -> toResponse(persistNewSession(candidate, request, seeds), 0));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public InterviewRuntimeConfigResponse getRuntimeConfig(User candidate) {
+        // Kẹp theo trần gói để FE hiển thị/khởi tạo đúng; gửi lại giá trị này cũng không bị 400.
+        InterviewPlan plan = candidate.getInterviewPlan() == null ? InterviewPlan.FREE : candidate.getInterviewPlan();
+        return InterviewRuntimeConfigResponse.builder()
+                .interviewEnabled(aiRuntimeSettings.isInterviewEnabled())
+                .defaultQuestionCount(Math.min(aiRuntimeSettings.defaultQuestionCount(),
+                        plan.getMaxQuestionsPerSession()))
+                .maxAnswerSeconds(aiRuntimeSettings.maxAnswerSeconds())
+                .sttEnabled(aiRuntimeSettings.isSttEnabled())
+                .build();
+    }
+
+    /**
+     * Phiên trả về kèm tham số runtime để FE áp giới hạn thời gian và bật/tắt STT ngay,
+     * không phải gọi thêm config sau khi mở phiên.
+     */
+    private InterviewSessionResponse toResponse(InterviewSession session, int answeredCount) {
+        InterviewSessionResponse response = InterviewSessionResponse.from(session, answeredCount);
+        response.setMaxAnswerSeconds(aiRuntimeSettings.maxAnswerSeconds());
+        response.setSttEnabled(aiRuntimeSettings.isSttEnabled());
+        return response;
     }
 
     private InterviewSession persistNewSession(User candidate, StartInterviewRequest request,
@@ -87,17 +120,21 @@ public class MockInterviewServiceImpl implements MockInterviewService {
                     + " phiên phỏng vấn mỗi ngày của gói " + plan.name());
         }
 
-        int requestedCount = request.getQuestionCount() <= 0 ? plan.getMaxQuestionsPerSession() : request.getQuestionCount();
-        int allowedCount = Math.min(requestedCount, plan.getMaxQuestionsPerSession());
+        boolean explicitCount = request.getQuestionCount() > 0;
+        // Client bỏ trống số câu ⇒ lấy mặc định admin, nhưng không vượt trần của gói.
+        int requestedCount = explicitCount
+                ? request.getQuestionCount()
+                : Math.min(aiRuntimeSettings.defaultQuestionCount(), plan.getMaxQuestionsPerSession());
         if (requestedCount > plan.getMaxQuestionsPerSession()) {
             throw new BadRequestException("Gói " + plan.name() + " cho phép tối đa "
                     + plan.getMaxQuestionsPerSession() + " câu mỗi phiên");
         }
+        int allowedCount = Math.min(requestedCount, plan.getMaxQuestionsPerSession());
 
         InterviewSession session = new InterviewSession();
         session.setCandidate(candidate);
         session.setMode(request.getMode());
-        session.setQuestionCount(request.getQuestionCount());
+        session.setQuestionCount(allowedCount);
 
         if (request.getMode() == InterviewMode.AVATAR) {
             session.setJob(requireJob(request.getJobId(),
@@ -109,13 +146,13 @@ public class MockInterviewServiceImpl implements MockInterviewService {
             session.setJob(requireJob(request.getJobId(),
                     "Vui lòng chọn tin tuyển dụng để luyện phỏng vấn mô phỏng"));
             session.setTopic(session.getJob().getTitle());
-            session.setQuestions(aiEngine.generateMockQuestions(session.getJob(), request.getQuestionCount()));
+            session.setQuestions(aiEngine.generateMockQuestions(session.getJob(), allowedCount));
         } else {
             if (request.getTopic() == null || request.getTopic().isBlank()) {
                 throw new BadRequestException("Vui lòng nhập chủ đề luyện tập kiến thức");
             }
             session.setTopic(request.getTopic().trim());
-            session.setQuestions(aiEngine.generateKnowledgeQuestions(session.getTopic(), request.getQuestionCount()));
+            session.setQuestions(aiEngine.generateKnowledgeQuestions(session.getTopic(), allowedCount));
         }
 
         InterviewSession saved = sessionRepository.save(session);
@@ -130,12 +167,19 @@ public class MockInterviewServiceImpl implements MockInterviewService {
         if (request.getMode() != InterviewMode.AVATAR || request.getStyle() == null) {
             return List.of();
         }
+        // Cùng phép kẹp với persistNewSession: số câu nền không vượt trần gói và số câu admin định.
+        InterviewPlan plan = candidate.getInterviewPlan() == null ? InterviewPlan.FREE : candidate.getInterviewPlan();
+        int requested = request.getQuestionCount() > 0
+                ? request.getQuestionCount()
+                : aiRuntimeSettings.defaultQuestionCount();
+        int seedLimit = Math.min(requested, plan.getMaxQuestionsPerSession());
         PrepareInterviewRequest prepare = new PrepareInterviewRequest();
         prepare.setJobId(request.getJobId());
-        prepare.setQuestionCount(request.getQuestionCount());
+        prepare.setQuestionCount(seedLimit);
         prepare.setStyle(request.getStyle());
         try {
             List<QuizQuestion> seeds = interviewSeedService.prepare(candidate.getId(), prepare).getQuestions().stream()
+                    .limit(seedLimit)
                     .map(seed -> QuizQuestion.of(seed.getQuestionText(), List.of(), 0))
                     .toList();
             log.info("Phiên avatar dùng {} câu nền từ bank (JD {}, style {})",
@@ -216,7 +260,7 @@ public class MockInterviewServiceImpl implements MockInterviewService {
         answer.setOptionsJson(quizQuestion.getOptionsJson());
         answer.setCorrectAnswer(options.get(quizQuestion.getCorrectOptionIndex()));
         answer.setSelectedOptionIndex(hasValidIndex ? selectedIndex : null);
-        answer.setDurationSec(request.getDurationSec());
+        answer.setDurationSec(clampDuration(request.getDurationSec()));
         answer.setScore(score);
         answer.setFeedback(feedback);
         answerRepository.save(answer);
@@ -257,7 +301,7 @@ public class MockInterviewServiceImpl implements MockInterviewService {
 
         answer.setQuestion(request.getQuestionText().trim());
         answer.setAnswerText(request.getAnswerText());
-        answer.setDurationSec(request.getDurationSec());
+        answer.setDurationSec(clampDuration(request.getDurationSec()));
         if (confirm) {
             answer.setConfirmedAt(LocalDateTime.now());
         }
@@ -499,7 +543,7 @@ public class MockInterviewServiceImpl implements MockInterviewService {
         List<InterviewAnswer> answers = answerRepository.findBySessionOrderByQuestionIndexAsc(session);
         int correctCount = (int) answers.stream().filter(a -> a.getScore() != null && a.getScore() >= 100).count();
         return InterviewResultResponse.builder()
-                .session(InterviewSessionResponse.from(session, answers.size()))
+                .session(toResponse(session, answers.size()))
                 .answers(answers.stream().map(InterviewAnswerResponse::from).toList())
                 .transcript(answers.stream().map(InterviewTranscriptEntry::from).toList())
                 .totalQuestions(session.getQuestions().size())
@@ -515,7 +559,7 @@ public class MockInterviewServiceImpl implements MockInterviewService {
     @Transactional(readOnly = true)
     public Page<InterviewSessionResponse> getMySessions(User candidate, int page, int size) {
         return sessionRepository.findByCandidateOrderByCreatedAtDesc(candidate, PageRequest.of(page, size))
-                .map(s -> InterviewSessionResponse.from(s,
+                .map(s -> toResponse(s,
                         answerRepository.findBySessionOrderByQuestionIndexAsc(s).size()));
     }
 
@@ -539,6 +583,14 @@ public class MockInterviewServiceImpl implements MockInterviewService {
 
     private static boolean isPresent(String value) {
         return value != null && !value.isBlank();
+    }
+
+    /** Không cho client ghi thời gian vượt trần admin cấu hình (và không nhận số âm). */
+    private Integer clampDuration(Integer durationSec) {
+        if (durationSec == null) {
+            return null;
+        }
+        return Math.min(Math.max(durationSec, 0), aiRuntimeSettings.maxAnswerSeconds());
     }
 
     private Integer mapAnswerToOptionIndex(String answerText, List<String> options) {

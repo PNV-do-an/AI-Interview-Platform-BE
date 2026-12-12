@@ -28,6 +28,10 @@ public class InterviewSessionResponse {
     private Integer overallScore;
     private LocalDateTime createdAt;
     private LocalDateTime completedAt;
+    /** Thời gian trả lời tối đa mỗi câu do admin cấu hình (giây). */
+    private int maxAnswerSeconds;
+    /** Admin có bật nhận dạng giọng nói cho phòng phỏng vấn hay không. */
+    private boolean sttEnabled;
 
     public static InterviewSessionResponse from(InterviewSession s, int answeredCount) {
         // Phiên cũ trước khi có cột questionCount mang giá trị mặc định 5; khi phiên đã có danh
@@ -61,6 +65,8 @@ public class InterviewSessionResponse {
                 .overallScore(s.getOverallScore())
                 .createdAt(s.getCreatedAt())
                 .completedAt(s.getCompletedAt())
+                .maxAnswerSeconds(180)
+                .sttEnabled(true)
                 .build();
     }
 }
