@@ -8,7 +8,7 @@
 # Tài khoản có sẵn sau khi seed (mật khẩu Test@12345, xem APP_SEED_TEST_PASSWORD):
 #   admin@aiinterview.com        ROLE_ADMIN       (DataInitializer, mật khẩu Admin@12345)
 #   candidate@aiinterview.com    ROLE_USER        ┐
-#   staff@aiinterview.com        ROLE_STAFF        ├ chỉ tạo khi APP_SEED_TEST_ACCOUNTS=true
+#   staff@aiinterview.com        ROLE_STAFF       ├ chỉ tạo khi APP_SEED_TEST_ACCOUNTS=true
 #   interviewer@aiinterview.com  ROLE_INTERVIEWER ┘
 #
 # Vì sao phải seed tài khoản test: POST /api/v1/auth/register tạo user ở trạng thái

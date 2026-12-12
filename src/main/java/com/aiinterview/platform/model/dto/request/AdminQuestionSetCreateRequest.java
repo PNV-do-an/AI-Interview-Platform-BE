@@ -3,6 +3,7 @@ package com.aiinterview.platform.model.dto.request;
 import com.aiinterview.platform.model.enums.DifficultyLevel;
 import com.aiinterview.platform.model.enums.QuestionSetScope;
 import com.aiinterview.platform.model.enums.QuestionType;
+import com.aiinterview.platform.model.enums.QuestionArchetype;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -42,4 +43,7 @@ public class AdminQuestionSetCreateRequest {
     /** Tên bộ admin muốn đặt trước; trùng thì BE tự lùi số thứ tự (§4.6). */
     @Size(max = 5, message = "setNames tối đa 5 giá trị")
     private List<String> setNames;
+
+    /** Các dạng câu admin muốn ưu tiên khi sinh bộ. */
+    private List<QuestionArchetype> archetypes;
 }

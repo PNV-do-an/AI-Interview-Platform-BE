@@ -10,12 +10,15 @@ import com.aiinterview.platform.model.dto.PendingSet;
 import com.aiinterview.platform.model.dto.SetGenerationContext;
 import com.aiinterview.platform.model.dto.request.AdminQuestionCreateRequest;
 import com.aiinterview.platform.model.dto.request.AdminQuestionSetCreateRequest;
+import com.aiinterview.platform.model.dto.request.AdminQuestionSetUpdateRequest;
+import com.aiinterview.platform.model.dto.request.AdminQuestionUpdateRequest;
 import com.aiinterview.platform.model.dto.request.SubtopicUpdateRequest;
 import com.aiinterview.platform.model.dto.response.AdminQuestionResponse;
 import com.aiinterview.platform.model.dto.response.AdminQuestionSetResponse;
 import com.aiinterview.platform.model.dto.response.QuestionDuplicateResponse;
 import com.aiinterview.platform.model.dto.response.SkillSubtopicResponse;
 import com.aiinterview.platform.model.dto.response.SubtopicCoverageResponse;
+import com.aiinterview.platform.model.dto.response.SubtopicSuggestionResponse;
 import com.aiinterview.platform.model.entity.Question;
 import com.aiinterview.platform.model.entity.QuestionSet;
 import com.aiinterview.platform.model.entity.SkillSubtopic;
@@ -30,7 +33,9 @@ import com.aiinterview.platform.model.repository.QuestionRepository;
 import com.aiinterview.platform.model.repository.QuestionSetRepository;
 import com.aiinterview.platform.model.repository.SkillSubtopicRepository;
 import com.aiinterview.platform.model.repository.UserRepository;
+import com.aiinterview.platform.model.repository.UserSetUsageRepository;
 import com.aiinterview.platform.security.utils.SecurityUtils;
+import com.aiinterview.platform.service.infra.OpenAiClient;
 import com.aiinterview.platform.service.admin.QuestionSetAdminService;
 import com.aiinterview.platform.service.interview.QuestionSetService;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -45,7 +50,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
+import java.util.EnumMap;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -72,14 +80,63 @@ public class QuestionSetAdminServiceImpl implements QuestionSetAdminService {
     private final QuestionSetService questionSetService;
     private final StudyQuestionSetProperties properties;
     private final UserRepository userRepository;
+    private final UserSetUsageRepository userSetUsageRepository;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+    private final OpenAiClient openAiClient;
+
+    @Override
+    public List<SubtopicSuggestionResponse> suggestSubtopics(String rawSkillKey, String language) {
+        String skillKey = requireSkillKey(rawSkillKey);
+        String normalizedLanguage = normalizeLanguage(language);
+        List<SkillSubtopic> existing = skillSubtopicRepository
+                .findBySkillKeyOrderBySortOrderAscIdAsc(skillKey).stream()
+                .filter(item -> item.getStatus() == SubtopicStatus.ACTIVE)
+                .toList();
+
+        Map<String, SubtopicSuggestionResponse> suggestions = new LinkedHashMap<>();
+        existing.forEach(item -> suggestions.put(item.getSubtopicKey(), SubtopicSuggestionResponse.builder()
+                .key(item.getSubtopicKey())
+                .name(item.getSubtopicName())
+                .reason("Đã có trong taxonomy hiện tại của skill")
+                .build()));
+
+        try {
+            String prompt = "Suggest up to 8 distinct study subtopics for the technical skill '" + rawSkillKey.trim()
+                    + "'. Language: " + normalizedLanguage + ". Return JSON only as {\"suggestions\":[{\"key\":\"slug\",\"name\":\"display name\",\"reason\":\"short reason\"}]}."
+                    + " Do not repeat these existing subtopics: "
+                    + existing.stream().map(SkillSubtopic::getSubtopicName).collect(Collectors.joining(", "));
+            var root = openAiClient.chatJson(prompt);
+            var array = root.isArray() ? root : root.path("suggestions");
+            if (array.isArray()) {
+                array.forEach(item -> {
+                    String key = SkillKeys.normalize(item.path("key").asText(""));
+                    String name = item.path("name").asText("").trim();
+                    if (!key.isBlank() && !name.isBlank()) {
+                        suggestions.putIfAbsent(key, SubtopicSuggestionResponse.builder()
+                                .key(key)
+                                .name(name)
+                                .reason(item.path("reason").asText("AI đề xuất theo skill").trim())
+                                .build());
+                    }
+                });
+            }
+        } catch (RuntimeException ex) {
+            log.warn("Không lấy được AI suggestion cho skill {}: {}", skillKey, ex.getMessage());
+        }
+
+        if (suggestions.isEmpty()) {
+            fallbackSubtopics(rawSkillKey).forEach(item -> suggestions.putIfAbsent(item.getKey(), item));
+        }
+        return suggestions.values().stream().limit(12).toList();
+    }
 
     @Override
     public AdminQuestionSetResponse createSet(AdminQuestionSetCreateRequest request) {
         String skillKey = requireSkillKey(request.getSkillName());
         String language = normalizeLanguage(request.getLanguage());
         int targetSize = resolveTargetSize(request.getTargetSize());
+        Map<QuestionArchetype, Integer> archetypeQuota = resolveArchetypeQuota(request.getArchetypes(), targetSize);
         // Admin chỉ định subtopic: tạo row ADMIN trước để AI bị ràng buộc vào đúng nhãn (§7.3.1).
         SkillSubtopic requested = request.getSubtopicKey() == null
                 ? null
@@ -90,7 +147,7 @@ public class QuestionSetAdminServiceImpl implements QuestionSetAdminService {
                 List.of(), existingConcepts(skillKey),
                 existingThemes(skillKey, request.getDifficulty(), request.getQuestionType(), language),
                 existingTexts(skillKey, request.getDifficulty(), request.getQuestionType(), language),
-                properties.getArchetypeQuota());
+                archetypeQuota);
         PendingSet pending = questionSetService.generate(ctx);
         if (requested != null) {
             pending.set().setSubtopic(requested);
@@ -166,6 +223,31 @@ public class QuestionSetAdminServiceImpl implements QuestionSetAdminService {
 
     @Override
     @Transactional
+    public AdminQuestionSetResponse updateSet(Long setId, AdminQuestionSetUpdateRequest request) {
+        QuestionSet set = requireSet(setId);
+        String setName = request.getSetName().trim();
+        String theme = request.getTheme().trim();
+        if (questionSetRepository.findBySetNameAndIdNot(setName, setId).isPresent()) {
+            throw new ConflictException("setName đã tồn tại");
+        }
+        set.setSetName(setName);
+        set.setTheme(theme);
+        return toDetail(set, questionRepository.findBySetIdOrderByArchetypeAscIdAsc(setId));
+    }
+
+    @Override
+    @Transactional
+    public void deleteSet(Long setId) {
+        QuestionSet set = requireSet(setId);
+        if (!userSetUsageRepository.findBySetId(setId).isEmpty()) {
+            throw new ConflictException("Không thể xóa question set đã được user sử dụng");
+        }
+        questionRepository.deleteAll(questionRepository.findBySetIdOrderByArchetypeAscIdAsc(setId));
+        questionSetRepository.delete(set);
+    }
+
+    @Override
+    @Transactional
     public AdminQuestionResponse updateQuestionReviewStatus(Long setId, Long questionId,
                                                             QuestionReviewStatus reviewStatus) {
         if (reviewStatus == null) {
@@ -174,6 +256,32 @@ public class QuestionSetAdminServiceImpl implements QuestionSetAdminService {
         Question question = questionRepository.findByIdAndSetId(questionId, setId)
                 .orElseThrow(() -> new ResourceNotFoundException("Câu hỏi không thuộc bộ " + setId));
         question.setReviewStatus(reviewStatus);
+        return toQuestion(questionRepository.save(question));
+    }
+
+    @Override
+    @Transactional
+    public AdminQuestionResponse updateQuestion(Long setId, Long questionId, AdminQuestionUpdateRequest request) {
+        Question question = questionRepository.findByIdAndSetId(questionId, setId)
+                .orElseThrow(() -> new ResourceNotFoundException("Câu hỏi không thuộc bộ " + setId));
+        String text = request.getQuestionText().trim();
+        String contentKey = QuestionContentKey.of(text);
+        if (contentKey == null) {
+            throw new BadRequestException("questionText không sinh được content_key");
+        }
+        if (questionRepository.existsBySkillKeyAndContentKeyAndIdNot(question.getSkillKey(), contentKey, questionId)) {
+            throw new ConflictException("Câu hỏi này đã có trong cell của skill " + question.getSkillKey());
+        }
+        question.setQuestionText(text);
+        question.setCorrectAnswer(request.getCorrectAnswer());
+        question.setExplanation(request.getExplanation());
+        question.setOptions(serializeOptions(request.getOptions()));
+        if (request.getArchetype() != null) {
+            question.setArchetype(request.getArchetype());
+        }
+        question.setContentKey(contentKey);
+        question.setFingerprint(SkillKeys.fingerprint(question.getSkillKey(), question.getDifficulty(),
+                question.getQuestionType(), question.getLanguage(), text));
         return toQuestion(questionRepository.save(question));
     }
 
@@ -514,11 +622,39 @@ public class QuestionSetAdminServiceImpl implements QuestionSetAdminService {
         return Math.min(Math.max(1, requested), Math.max(1, properties.getMaxTargetSize()));
     }
 
+    private Map<QuestionArchetype, Integer> resolveArchetypeQuota(List<QuestionArchetype> requested, int targetSize) {
+        if (requested == null || requested.isEmpty()) {
+            return properties.getArchetypeQuota();
+        }
+        List<QuestionArchetype> distinct = requested.stream().distinct().toList();
+        EnumMap<QuestionArchetype, Integer> quota = new EnumMap<>(QuestionArchetype.class);
+        int base = Math.max(1, targetSize / distinct.size());
+        int remainder = Math.max(0, targetSize - base * distinct.size());
+        for (QuestionArchetype archetype : distinct) {
+            quota.put(archetype, base + (remainder-- > 0 ? 1 : 0));
+        }
+        return quota;
+    }
+
     private String normalizeLanguage(String language) {
         if (language == null || language.isBlank()) {
             return DEFAULT_LANGUAGE;
         }
         return language.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private List<SubtopicSuggestionResponse> fallbackSubtopics(String skillName) {
+        String label = skillName == null || skillName.isBlank() ? "skill" : skillName.trim();
+        return List.of(
+                suggestion("fundamentals", "Fundamentals", label + " fundamentals"),
+                suggestion("core-concepts", "Core Concepts", "Các khái niệm cốt lõi của " + label),
+                suggestion("application", "Application", "Áp dụng " + label + " vào bài toán thực tế"),
+                suggestion("testing", "Testing", "Kiểm thử và đảm bảo chất lượng với " + label),
+                suggestion("performance", "Performance", "Hiệu năng và tối ưu hóa " + label));
+    }
+
+    private SubtopicSuggestionResponse suggestion(String key, String name, String reason) {
+        return SubtopicSuggestionResponse.builder().key(key).name(name).reason(reason).build();
     }
 
     private String trimName(String name, String fallback) {
