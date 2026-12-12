@@ -60,7 +60,7 @@ public class WithdrawalServiceImpl implements WithdrawalService {
     @Override
     @Transactional
     public Withdrawal approve(Long id, String note) {
-        Withdrawal wd = withdrawalRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Khong tim thay withdrawal"));
+        Withdrawal wd = withdrawalRepository.findByIdForUpdate(id).orElseThrow(() -> new ResourceNotFoundException("Khong tim thay withdrawal"));
         if (wd.getStatus() != WithdrawalStatus.PENDING) throw new BadRequestException("Trang thai khong hop le");
         wd.setStatus(WithdrawalStatus.PAID);
         wd.setAdminNote(note);
@@ -71,7 +71,7 @@ public class WithdrawalServiceImpl implements WithdrawalService {
     @Override
     @Transactional
     public Withdrawal reject(Long id, String note) {
-        Withdrawal wd = withdrawalRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Khong tim thay withdrawal"));
+        Withdrawal wd = withdrawalRepository.findByIdForUpdate(id).orElseThrow(() -> new ResourceNotFoundException("Khong tim thay withdrawal"));
         if (wd.getStatus() != WithdrawalStatus.PENDING) throw new BadRequestException("Trang thai khong hop le");
         wd.setStatus(WithdrawalStatus.REJECTED);
         wd.setAdminNote(note);

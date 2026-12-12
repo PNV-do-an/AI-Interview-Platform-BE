@@ -42,17 +42,14 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 /**
  * payOS payment-request v2: create link -> redirect -> webhook/query -> cộng ví idempotent.
@@ -121,9 +118,10 @@ public class PayosServiceImpl implements PayosService {
     private int reconcileBatchSize;
 
     @Override
+    @Transactional(noRollbackFor = BadRequestException.class)
     public PayosCreateResponse createForOrder(User user, Long orderId) {
         if (orderId == null) throw new BadRequestException("Thiếu mã đơn hàng cần thanh toán");
-        Order order = orderRepository.findById(orderId)
+        Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng"));
         if (!order.getUser().getId().equals(user.getId())) {
             throw new ForbiddenException("Bạn không có quyền thanh toán đơn hàng này");
@@ -788,48 +786,7 @@ public class PayosServiceImpl implements PayosService {
      * bên trong object/list (transactions[]) phải giữ null/number/bool để Jackson serialize đúng JSON.
      */
     private String signable(JsonNode node) {
-        Object sorted = toSortedValue(node, false);
-        @SuppressWarnings("unchecked")
-        TreeMap<String, Object> map = (TreeMap<String, Object>) sorted;
-        return map.entrySet().stream()
-                .map(e -> e.getKey() + "=" + stringify(e.getValue()))
-                .collect(Collectors.joining("&"));
-    }
-
-    private Object toSortedValue(JsonNode node, boolean nested) {
-        if (node.isObject()) {
-            TreeMap<String, Object> map = new TreeMap<>();
-            Iterator<Map.Entry<String, JsonNode>> it = node.fields();
-            while (it.hasNext()) {
-                Map.Entry<String, JsonNode> e = it.next();
-                map.put(e.getKey(), toSortedValue(e.getValue(), true));
-            }
-            return map;
-        }
-        if (node.isArray()) {
-            List<Object> list = new ArrayList<>();
-            node.forEach(child -> list.add(toSortedValue(child, true)));
-            return list;
-        }
-        if (node.isNull()) return nested ? null : "";
-        // Bên trong JSON (transactions[]) phải giữ kiểu number/bool để Jackson serialize đúng.
-        // Ở top-level payOS cần dạng key=value nên mọi scalar đều thành text.
-        if (nested && node.isNumber()) return node.numberValue();
-        if (nested && node.isBoolean()) return node.booleanValue();
-        return node.asText();
-    }
-
-    private String stringify(Object value) {
-        if (value == null) return "";
-        if (value instanceof String s) return s;
-        if (value instanceof Map || value instanceof List) {
-            try {
-                return objectMapper.writeValueAsString(value);
-            } catch (Exception ignored) {
-                return String.valueOf(value);
-            }
-        }
-        return String.valueOf(value);
+        return PayosResponseSignature.signable(node, objectMapper);
     }
 
     private String hmacSHA256(String key, String data) {

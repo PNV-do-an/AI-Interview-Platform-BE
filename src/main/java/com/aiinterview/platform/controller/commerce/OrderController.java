@@ -10,6 +10,7 @@ import com.aiinterview.platform.service.commerce.OrderService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.data.domain.Page;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -58,7 +59,9 @@ public class OrderController {
     /** GET /api/v1/orders/admin/all — toàn bộ đơn hàng (quản trị) */
     @GetMapping("/admin/all")
     @PreAuthorize("hasAnyRole('ADMIN', 'STAFF')")
-    public ResponseEntity<ApiResponse<List<OrderResponse>>> getAllOrders() {
-        return ResponseEntity.ok(ApiResponse.success(orderService.getAllOrders()));
+    public ResponseEntity<ApiResponse<Page<OrderResponse>>> getAllOrders(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return ResponseEntity.ok(ApiResponse.success(orderService.getAllOrders(page, size)));
     }
 }

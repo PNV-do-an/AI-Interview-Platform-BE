@@ -12,10 +12,19 @@ import com.aiinterview.platform.model.enums.Role;
 import com.aiinterview.platform.model.repository.OrderRepository;
 import com.aiinterview.platform.model.repository.ServicePackageRepository;
 import com.aiinterview.platform.service.infra.EmailService;
+import com.aiinterview.platform.model.entity.PayosTransaction;
+import com.aiinterview.platform.model.enums.PayosPurpose;
+import com.aiinterview.platform.model.repository.PayosTransactionRepository;
+import com.aiinterview.platform.service.payment.impl.PayosCancellationClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -45,6 +54,8 @@ class OrderServiceImplTest {
     private OrderRepository orderRepository;
     private ServicePackageRepository servicePackageRepository;
     private EmailService emailService;
+    private PayosTransactionRepository payosRepository;
+    private PayosCancellationClient cancellationClient;
 
     private User buyer;
     private User otherBuyer;
@@ -55,7 +66,12 @@ class OrderServiceImplTest {
         orderRepository = mock(OrderRepository.class);
         servicePackageRepository = mock(ServicePackageRepository.class);
         emailService = mock(EmailService.class);
-        service = new OrderServiceImpl(orderRepository, servicePackageRepository, emailService);
+        payosRepository = mock(PayosTransactionRepository.class);
+        cancellationClient = mock(PayosCancellationClient.class);
+        service = new OrderServiceImpl(orderRepository, servicePackageRepository, emailService,
+                payosRepository, cancellationClient);
+        when(orderRepository.findByIdForUpdate(ORDER_ID))
+                .thenAnswer(invocation -> orderRepository.findById(ORDER_ID));
 
         // 3 vai: chu don, nguoi mua khac (test quyen), staff (duoc xem moi don)
         buyer = user(20L, "candidate@example.com", "Candidate User", Role.ROLE_USER);
@@ -63,6 +79,51 @@ class OrderServiceImplTest {
         staff = user(2L, "staff@example.com", "Staff User", Role.ROLE_STAFF);
 
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    }
+
+    @Test
+    void cancel_allPaymentLinksCancelled_cancelsOrder() {
+        Order order = order(buyer, OrderStatus.PENDING);
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
+        PayosTransaction first = PayosTransaction.builder().orderCode(100L).build();
+        PayosTransaction second = PayosTransaction.builder().orderCode(101L).build();
+        when(payosRepository.findByPurposeAndReferenceIdOrderByIdAsc(PayosPurpose.ORDER, ORDER_ID))
+                .thenReturn(List.of(first, second));
+        when(cancellationClient.cancel(any())).thenReturn(PayosCancellationClient.Outcome.CANCELLED);
+
+        service.cancel(buyer, ORDER_ID);
+
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+        verify(cancellationClient).cancel(first);
+        verify(cancellationClient).cancel(second);
+    }
+
+    @Test
+    void cancel_providerPaid_recordsPaymentAndRejectsCancellation() {
+        Order order = order(buyer, OrderStatus.PENDING);
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
+        PayosTransaction payment = PayosTransaction.builder().orderCode(100L).build();
+        when(payosRepository.findByPurposeAndReferenceIdOrderByIdAsc(PayosPurpose.ORDER, ORDER_ID))
+                .thenReturn(List.of(payment));
+        when(cancellationClient.cancel(payment)).thenReturn(PayosCancellationClient.Outcome.PAID);
+
+        assertThatThrownBy(() -> service.cancel(buyer, ORDER_ID))
+                .isInstanceOf(OrderServiceImpl.AlreadyPaidCancellationException.class);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PAID);
+    }
+
+    @Test
+    void cancel_unverifiedProvider_keepsOrderPending() {
+        Order order = order(buyer, OrderStatus.PENDING);
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
+        PayosTransaction payment = PayosTransaction.builder().orderCode(100L).build();
+        when(payosRepository.findByPurposeAndReferenceIdOrderByIdAsc(PayosPurpose.ORDER, ORDER_ID))
+                .thenReturn(List.of(payment));
+        when(cancellationClient.cancel(payment)).thenThrow(new BadRequestException("unverified"));
+
+        assertThatThrownBy(() -> service.cancel(buyer, ORDER_ID)).isInstanceOf(BadRequestException.class);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING);
+        verify(orderRepository, never()).save(any());
     }
 
     @Test
@@ -237,7 +298,7 @@ class OrderServiceImplTest {
 
     @Test
     @DisplayName("GET /orders (admin) sap xep moi nhat truoc")
-    void getAllOrders_sortsNewestFirst() {
+    void getAllOrders_usesBoundedDatabasePage() {
         // Arrange: repository tra ve thu tu cu -> moi
         Order older = order(buyer, OrderStatus.PAID);
         older.setCreatedAt(LocalDateTime.now().minusHours(3));
@@ -245,13 +306,26 @@ class OrderServiceImplTest {
         Order newer = order(buyer, OrderStatus.PENDING);
         newer.setCreatedAt(LocalDateTime.now());
         newer.setPackageName("Moi");
-        when(orderRepository.findAll()).thenReturn(List.of(older, newer));
+        PageRequest window = PageRequest.of(1, 2, Sort.by(Sort.Direction.DESC, "createdAt", "id"));
+        when(orderRepository.findAll(window)).thenReturn(new PageImpl<>(List.of(newer, older), window, 5));
 
         // Act
-        List<OrderResponse> orders = service.getAllOrders();
+        Page<OrderResponse> orders = service.getAllOrders(1, 2);
 
         // Assert: service tu sap xep lai — don moi dung dau
-        assertThat(orders).extracting(OrderResponse::getPackageName).containsExactly("Moi", "Cu");
+        assertThat(orders.getContent()).extracting(OrderResponse::getPackageName).containsExactly("Moi", "Cu");
+        assertThat(orders.getTotalElements()).isEqualTo(5);
+        assertThat(orders.getNumber()).isEqualTo(1);
+        verify(orderRepository).findAll(window);
+        verify(orderRepository, never()).findAll();
+    }
+
+    @Test
+    void getAllOrders_rejectsInvalidPageSizesBeforeQuerying() {
+        assertThatThrownBy(() -> service.getAllOrders(-1, 20)).isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.getAllOrders(0, 0)).isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.getAllOrders(0, 101)).isInstanceOf(BadRequestException.class);
+        verify(orderRepository, never()).findAll(any(Pageable.class));
     }
 
     @Test

@@ -5,6 +5,7 @@ import com.aiinterview.platform.model.dto.response.OrderResponse;
 import com.aiinterview.platform.model.entity.User;
 
 import java.util.List;
+import org.springframework.data.domain.Page;
 
 public interface OrderService {
 
@@ -22,5 +23,5 @@ public interface OrderService {
 
     OrderResponse getOrder(User currentUser, Long orderId);
 
-    List<OrderResponse> getAllOrders();
+    Page<OrderResponse> getAllOrders(int page, int size);
 }

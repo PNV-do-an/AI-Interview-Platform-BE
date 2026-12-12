@@ -1,6 +1,7 @@
 package com.aiinterview.platform.service.ai;
 
 import com.aiinterview.platform.common.exception.AIServiceException;
+import com.aiinterview.platform.common.exception.AiInvalidOutputException;
 import com.aiinterview.platform.common.exception.BadRequestException;
 import com.aiinterview.platform.common.AiCreditHeaders;
 import com.aiinterview.platform.model.dto.request.EvaluateFreeInterviewRequest;
@@ -41,13 +42,15 @@ public class FreeInterviewAssistantService {
     private record AudioInput(byte[] data, String filename) {}
 
     public GenerateQuestionResponse generateQuestion(GenerateQuestionRequest request) {
-        String prompt = buildQuestionPrompt(request);
-        JsonNode node = executeJson("AI_INTERVIEW_QUESTION", request, prompt);
-        String questionText = node.path("questionText").asText("").trim();
-        if (questionText.isBlank()) {
-            throw new AIServiceException("AI không sinh được câu hỏi phỏng vấn");
+        return executeJson("AI_INTERVIEW_QUESTION", request, buildQuestionPrompt(request), this::parseQuestion);
+    }
+
+    private GenerateQuestionResponse parseQuestion(JsonNode node) {
+        JsonNode question = node.path("questionText");
+        if (!question.isTextual() || question.asText().isBlank()) {
+            throw new AiInvalidOutputException("questionText must be a non-empty string");
         }
-        return new GenerateQuestionResponse(questionText);
+        return new GenerateQuestionResponse(question.asText().trim());
     }
 
     public TranscribeAudioResponse transcribe(MultipartFile file) throws IOException {
@@ -77,40 +80,46 @@ public class FreeInterviewAssistantService {
     }
 
     public EvaluateFreeInterviewResponse evaluate(EvaluateFreeInterviewRequest request) {
-        String prompt = buildEvaluatePrompt(request);
-        JsonNode node = executeJson("AI_INTERVIEW_EVALUATE", request, prompt);
-
-        Map<String, Integer> rubric = new LinkedHashMap<>();
-        for (String dim : RUBRIC_DIMENSIONS) {
-            int score = node.path(dim).asInt(-1);
-            if (score < 0 || score > 100) {
-                throw new AIServiceException("AI trả điểm không hợp lệ cho chiều " + dim);
-            }
-            rubric.put(dim, score);
-        }
-
-        String strengths = node.path("strengths").asText("").trim();
-        String improvements = node.path("improvements").asText("").trim();
-        return new EvaluateFreeInterviewResponse(rubric, strengths, improvements, RUBRIC_VERSION);
+        return executeJson("AI_INTERVIEW_EVALUATE", request, buildEvaluatePrompt(request), this::parseEvaluation);
     }
 
-    private JsonNode executeJson(String featureCode, Object input, String prompt) {
-        AiExecutionResult<JsonNode> result = aiExecutionTemplate.execute(featureCode, input,
+    private EvaluateFreeInterviewResponse parseEvaluation(JsonNode node) {
+        Map<String, Integer> rubric = new LinkedHashMap<>();
+        for (String dim : RUBRIC_DIMENSIONS) {
+            JsonNode score = node.path(dim);
+            if (!score.isIntegralNumber() || !score.canConvertToInt()
+                    || score.intValue() < 0 || score.intValue() > 100) {
+                throw new AiInvalidOutputException(dim + " must be an integer from 0 to 100");
+            }
+            rubric.put(dim, score.intValue());
+        }
+        return new EvaluateFreeInterviewResponse(rubric, node.path("strengths").asText("").trim(),
+                node.path("improvements").asText("").trim(), RUBRIC_VERSION);
+    }
+
+    private <T> T executeJson(String featureCode, Object input, String prompt,
+                              java.util.function.Function<JsonNode, T> parser) {
+        AiExecutionResult<T> result = aiExecutionTemplate.execute(featureCode, input,
                 AiCreditHeaders.currentRequestId(), AiCreditHeaders.currentIdempotencyKey(),
                 new DelegatingAiFeatureHandler<>(featureCode,
                         (ignored, retry) -> AiCompletionRequest.builder()
                                 .userPrompt(prompt + (retry == null ? "" : "\n\nPrevious validation error: " + retry))
                                 .responseFormat("json_object").build(),
-                        response -> parseJson(response)));
+                        response -> parser.apply(parseJson(response))));
         return result.getValue();
     }
 
     private JsonNode parseJson(AiResponse response) {
+        JsonNode node;
         try {
-            return objectMapper.readTree(response.getContent());
+            node = objectMapper.readTree(response.getContent());
         } catch (Exception e) {
-            throw new AIServiceException("AI trả về JSON không hợp lệ", e);
+            throw new AiInvalidOutputException("AI response must be valid JSON");
         }
+        if (node == null || !node.isObject()) {
+            throw new AiInvalidOutputException("AI response must be a JSON object");
+        }
+        return node;
     }
 
     private String buildQuestionPrompt(GenerateQuestionRequest request) {
