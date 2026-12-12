@@ -1,6 +1,8 @@
 package com.aiinterview.platform.service.ai;
 
 import com.aiinterview.platform.common.exception.AiUpstreamException;
+import com.aiinterview.platform.config.AIConfig;
+import com.aiinterview.platform.service.admin.AiRuntimeSettings;
 import com.aiinterview.platform.model.dto.request.GenerateQuestionRequest;
 import com.aiinterview.platform.model.dto.request.EvaluateFreeInterviewRequest;
 import com.aiinterview.platform.model.entity.AiFeatureConfig;
@@ -44,8 +46,13 @@ class FreeInterviewAssistantBillingTest {
         when(ledger.settle(anyString(), anyLong(), anyLong(), any(), anyString()))
                 .thenAnswer(call -> AiSettleResult.builder().billedMicro(call.getArgument(1))
                         .balanceAfterMicro(900L).build());
+        AiRuntimeSettings runtimeSettings = mock(AiRuntimeSettings.class);
+        when(runtimeSettings.promptConfig()).thenReturn("");
+        when(runtimeSettings.evaluatorModel()).thenReturn("SMART_EVALUATOR_V2_5");
+        AIConfig aiConfig = new AIConfig();
+        aiConfig.setModel("gpt-4o-mini");
         AiExecutionTemplate template = new AiExecutionTemplate(config, pricing, ledger, provider,
-                mock(AiUsageLogService.class), mock(AiRateLimiter.class), List.of());
+                mock(AiUsageLogService.class), mock(AiRateLimiter.class), runtimeSettings, aiConfig, List.of());
         service = new FreeInterviewAssistantService(template, new ObjectMapper());
     }
 
