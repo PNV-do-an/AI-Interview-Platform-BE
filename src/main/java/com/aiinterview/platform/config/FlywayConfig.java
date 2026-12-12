@@ -5,6 +5,7 @@ import org.flywaydb.core.api.MigrationVersion;
 import org.springframework.boot.autoconfigure.flyway.FlywayMigrationStrategy;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.beans.factory.annotation.Value;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -30,10 +31,17 @@ public class FlywayConfig {
 
     private static final String DEFAULT_HISTORY_TABLE = "flyway_schema_history";
 
+    @Value("${spring.flyway.repair-on-startup:false}")
+    private boolean repairOnStartup;
+
     @Bean
     FlywayMigrationStrategy flywayMigrationStrategy(DataSource dataSource) {
         return flyway -> {
             prepareSchemaHistoryTable(flyway.getConfiguration(), dataSource);
+            if (repairOnStartup) {
+                log.warn("Flyway repair-on-startup is enabled; reconciling migration history before migrate");
+                flyway.repair();
+            }
             flyway.migrate();
         };
     }

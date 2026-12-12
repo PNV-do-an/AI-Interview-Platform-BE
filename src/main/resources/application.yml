@@ -22,6 +22,7 @@ spring:
         dialect: org.hibernate.dialect.MySQLDialect
   flyway:
     enabled: true
+    repair-on-startup: ${FLYWAY_REPAIR_ON_STARTUP:false}
     # DB dev hiện có schema do ddl-auto dựng sẵn đủ cho V1..V10, nên baseline ở 10 để flyway không
     # chạy lại chúng trên schema đã tồn tại, rồi áp V11 + V12. DB trắng thì baseline không kích hoạt.
     # FlywayConfig chuẩn bị sẵn flyway_schema_history bằng DDL thường trước khi baseline, vì một số
