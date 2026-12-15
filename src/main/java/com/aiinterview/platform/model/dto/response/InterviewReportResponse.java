@@ -23,9 +23,21 @@ public class InterviewReportResponse {
     private String improvements;
     private String rubricVersion;
     private LocalDateTime createdAt;
+    private String source;
+    private String status;
+    private com.fasterxml.jackson.databind.JsonNode evaluations;
+
+    private static com.fasterxml.jackson.databind.JsonNode parse(String json) {
+        if (json == null) return null;
+        try { return new com.fasterxml.jackson.databind.ObjectMapper().readTree(json); }
+        catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("Invalid stored report evaluations", e);
+        }
+    }
 
     public static InterviewReportResponse from(InterviewReport r) {
         return InterviewReportResponse.builder()
+                .source(r.getSource()).status(r.getStatus()).evaluations(parse(r.getEvaluationsJson()))
                 .id(r.getId())
                 .sessionId(r.getSession().getId())
                 .chuyenMon(r.getChuyenMon())

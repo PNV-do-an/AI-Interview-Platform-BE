@@ -14,6 +14,10 @@ import java.util.List;
 @AllArgsConstructor
 public class AnswerEvaluationResponse {
 
+    private String rubricArchetype;
+    private Long rubricRevision;
+    private String rubricSnapshot;
+    private String classification;
     private Double score;
     private Boolean isCorrect;
     private String feedback;
@@ -36,6 +40,9 @@ public class AnswerEvaluationResponse {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class Criterion {
+        private String criterionId;
+        private Double weight;
+        private Double contribution;
         private String name;
         private Double score;
         private Double maxScore;

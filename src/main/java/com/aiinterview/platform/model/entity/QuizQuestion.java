@@ -27,6 +27,13 @@ public class QuizQuestion {
     @Column(name = "question", nullable = false, length = 2000)
     private String question;
 
+    @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
+    @Column(name = "archetype", length = 32, columnDefinition = "varchar(32)")
+    private com.aiinterview.platform.model.enums.QuestionArchetype archetype;
+
+    @Column(name = "source_question_id")
+    private Long sourceQuestionId;
+
     @Lob
     @Column(name = "options", nullable = false, columnDefinition = "TEXT")
     private String optionsJson;

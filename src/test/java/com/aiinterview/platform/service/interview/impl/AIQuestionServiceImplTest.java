@@ -38,7 +38,7 @@ class AIQuestionServiceImplTest {
     void setUp() {
         aiExecutionTemplate = mock(AiExecutionTemplate.class);
         openAiClient = mock(OpenAiClient.class);
-        service = new AIQuestionServiceImpl(aiExecutionTemplate, openAiClient, objectMapper);
+        service = new AIQuestionServiceImpl(aiExecutionTemplate, openAiClient, objectMapper, mock(com.aiinterview.platform.rubric.RubricService.class));
     }
 
     @Test
