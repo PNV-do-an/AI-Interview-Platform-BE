@@ -1,5 +1,8 @@
 # Quickstart đo — spec 012: hợp đồng BE cho luồng avatar (mode AVATAR)
 
+> Các expectation `v1-auto-be-2026-11` và rubric client thay report ở bảng lịch sử bên dưới đã được BL-01 thay thế.
+> Hợp đồng hiện tại là server-owned `archetype-v1`; xem `AvatarInterviewApiIntegrationTest` để biết behavior mới.
+
 ## Cách đo
 
 ```bash

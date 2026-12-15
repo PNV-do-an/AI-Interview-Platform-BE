@@ -14,7 +14,8 @@ import com.aiinterview.platform.model.repository.InterviewSessionRepository;
 import com.aiinterview.platform.model.repository.InterviewSlotRepository;
 import com.aiinterview.platform.model.repository.JobDescriptionRepository;
 import com.aiinterview.platform.model.repository.UserRepository;
-import com.aiinterview.platform.service.ai.AvatarReportEvaluator;
+import com.aiinterview.platform.service.ai.AvatarArchetypeEvaluationService;
+import com.aiinterview.platform.service.interview.AIQuestionService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -48,6 +50,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -55,9 +60,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
- * Spec 012: hợp đồng dữ liệu + quyền cho luồng phỏng vấn có avatar (mode AVATAR).
- * Chạy trên MySQL thật theo pattern 011 — mọi case đi qua endpoint thật, không mock service,
- * vì hai điều cần đo là ràng buộc ghi ngay lúc write và mã trạng thái 403 của phiên người khác.
+ * Avatar HTTP contract and ownership tests run against MySQL. AIQuestionService is mocked so
+ * provider availability cannot make report-state and persistence assertions nondeterministic.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -101,6 +105,8 @@ class AvatarInterviewApiIntegrationTest {
     private PasswordEncoder passwordEncoder;
     @Autowired
     private JdbcTemplate jdbcTemplate;
+    @MockBean
+    private AIQuestionService aiQuestionService;
 
     private User candidate;
     private User stranger;
@@ -110,6 +116,9 @@ class AvatarInterviewApiIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        reset(aiQuestionService);
+        when(aiQuestionService.classifyArchetype(anyString()))
+                .thenThrow(new IllegalStateException("AI provider unavailable"));
         reportRepository.deleteAll();
         answerRepository.deleteAll();
         slotRepository.deleteAll();
@@ -261,23 +270,21 @@ class AvatarInterviewApiIntegrationTest {
         long id = startAvatar();
         expect(turn(id, "Câu 0", "Trả lời 0", true, null), 200, null);
         expect(call(post("/api/v1/mock-interviews/" + id + "/finish", null), candidate), 200, null);
-        expect(call(post("/api/v1/mock-interviews/" + id + "/evaluation", evaluationBody(goodRubric())), candidate),
-                200, null);
-
         expect(call(get("/api/v1/mock-interviews/" + id + "/report"), employer), 403, null);
         expect(call(get("/api/v1/mock-interviews/" + id + "/report"), admin), 403, null);
         expect(call(get("/api/v1/mock-interviews/" + id + "/report"), stranger), 403,
                 "Bạn không có quyền truy cập phiên phỏng vấn này");
         // chính chủ đọc được
         JsonNode report = read(call(get("/api/v1/mock-interviews/" + id + "/report"), candidate)).path("data");
-        assertEquals(74, report.path("overallScore").asInt());
+        assertEquals(AvatarArchetypeEvaluationService.VERSION, report.path("rubricVersion").asText());
+        assertTrue(report.path("overallScore").isNull(), "AI lỗi thì report không được tự gán điểm");
     }
 
     // ==================== 7–8. evaluation và report ==========
 
     @Test
-    @DisplayName("07: rubric AI thay báo cáo tự động, tổng = trung bình 5 chiều; overallScore=999 bị bỏ qua")
-    void testEvaluationComputesTotal() throws Exception {
+    @DisplayName("07: báo cáo archetype do server tạo là immutable; rubric client không thể ghi đè")
+    void testClientCannotReplaceServerOwnedArchetypeReport() throws Exception {
         long id = startAvatar();
         expect(turn(id, "Câu 0", "Trả lời 0", true, null), 200, null);
         expect(call(post("/api/v1/mock-interviews/" + id + "/finish", null), candidate), 200, null);
@@ -285,41 +292,19 @@ class AvatarInterviewApiIntegrationTest {
         // finish đã tự tạo báo cáo, đúng một dòng
         assertEquals(1, count("select count(*) from interview_report"),
                 "finish phải tạo báo cáo tự động, không chờ ứng viên nộp");
-        assertEquals(AvatarReportEvaluator.AUTO_RUBRIC_VERSION, jdbcTemplate.queryForObject(
+        assertEquals(AvatarArchetypeEvaluationService.VERSION, jdbcTemplate.queryForObject(
                 "select rubric_version from interview_report where session_id = ?", String.class, id));
 
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("rubric", goodRubric());
-        body.put("rubricVersion", "2026-10-v1");
-        body.put("strengths", "Nói rõ kiến trúc, có ví dụ dự án.");
-        body.put("improvements", "Cần chốt phương án cache.");
-        body.put("overallScore", 999);
-        body.put("audioBase64", "aGVsbG8=");
-        JsonNode data = read(call(post("/api/v1/mock-interviews/" + id + "/evaluation",
-                objectMapper.writeValueAsString(body)), candidate)).path("data");
-
-        // (80+70+75+60+85)/5 = 74 — client nói 999 cũng không ghi được
-        assertEquals(74, data.path("overallScore").asInt());
-        assertEquals(80, data.path("chuyenMon").asInt());
-        assertEquals(85, data.path("mucKhop").asInt());
-        assertEquals("2026-10-v1", data.path("rubricVersion").asText());
-        assertEquals(id, data.path("sessionId").asLong());
-
-        Map<String, Object> row = jdbcTemplate.queryForMap(
-                "select overall_score, chuyen_mon, du_an, tu_duy, truyen_dat, muc_khop, rubric_version "
-                        + "from interview_report where session_id = ?", id);
-        assertEquals(74, row.get("overall_score"));
-        assertEquals("2026-10-v1", row.get("rubric_version"));
-
-        // nộp lần hai bị chặn: báo cáo là snapshot một lần
         expect(call(post("/api/v1/mock-interviews/" + id + "/evaluation", evaluationBody(goodRubric())), candidate),
                 400, "Báo cáo đã được nộp");
+        assertEquals(AvatarArchetypeEvaluationService.VERSION, jdbcTemplate.queryForObject(
+                "select rubric_version from interview_report where session_id = ?", String.class, id));
         assertEquals(1, count("select count(*) from interview_report"), "một phiên tối đa một report");
     }
 
     @Test
-    @DisplayName("08: rubric sai hoặc nộp khi chưa finish thì 400; báo cáo tự động vẫn nguyên, không lưu nửa rubric")
-    void testEvaluationRejectsBadRubric() throws Exception {
+    @DisplayName("08: chưa finish thì không có report; sau finish report archetype không thể bị client ghi đè")
+    void testEvaluationRequiresCompletedSessionAndPreservesArchetypeReport() throws Exception {
         long id = startAvatar();
         expect(turn(id, "Câu 0", "Trả lời 0", true, null), 200, null);
 
@@ -333,65 +318,34 @@ class AvatarInterviewApiIntegrationTest {
         expect(call(post("/api/v1/mock-interviews/" + id + "/finish", null), candidate), 200, null);
         assertEquals(1, count("select count(*) from interview_report"), "finish phải tự tạo báo cáo");
 
-        // client không được mượn đúng version tự động để thay báo cáo nhiều lần
+        // Báo cáo archetype do server sở hữu không được thay bằng rubric do client gửi.
         expect(call(post("/api/v1/mock-interviews/" + id + "/evaluation",
-                evaluationBody(goodRubric(), AvatarReportEvaluator.AUTO_RUBRIC_VERSION)), candidate),
-                400, "rubricVersion không được dùng version của báo cáo tự động");
-        assertEquals(AvatarReportEvaluator.AUTO_RUBRIC_VERSION, jdbcTemplate.queryForObject(
+                evaluationBody(goodRubric(), AvatarArchetypeEvaluationService.VERSION)), candidate),
+                400, "Báo cáo đã được nộp");
+        assertEquals(AvatarArchetypeEvaluationService.VERSION, jdbcTemplate.queryForObject(
                 "select rubric_version from interview_report where session_id = ?", String.class, id));
 
-        Map<String, Object> missing = goodRubric();
-        missing.remove("duAn");
-        expect(call(post("/api/v1/mock-interviews/" + id + "/evaluation", evaluationBody(missing)), candidate),
-                400, "thiếu chiều [duAn]");
-
-        Map<String, Object> outOfRange = goodRubric();
-        outOfRange.put("duAn", 101);
-        expect(call(post("/api/v1/mock-interviews/" + id + "/evaluation", evaluationBody(outOfRange)), candidate),
-                400, "không phải số nguyên 0..100 [duAn]");
-
-        Map<String, Object> notInteger = goodRubric();
-        notInteger.put("tuDuy", 75.5);
-        expect(call(post("/api/v1/mock-interviews/" + id + "/evaluation", evaluationBody(notInteger)), candidate),
-                400, "không phải số nguyên 0..100 [tuDuy]");
-
-        Map<String, Object> extra = goodRubric();
-        extra.put("ngoaiHinh", 90);
-        expect(call(post("/api/v1/mock-interviews/" + id + "/evaluation", evaluationBody(extra)), candidate),
-                400, "chiều không có trong thang chấm [ngoaiHinh]");
-
-        Map<String, Object> negative = goodRubric();
-        negative.put("truyenDat", -1);
-        expect(call(post("/api/v1/mock-interviews/" + id + "/evaluation", evaluationBody(negative)), candidate),
-                400, "không phải số nguyên 0..100 [truyenDat]");
-
         assertEquals(1, count("select count(*) from interview_report"),
-                "rubric sai không được xóa hay nhân đôi báo cáo tự động");
-        assertEquals(AvatarReportEvaluator.AUTO_RUBRIC_VERSION, jdbcTemplate.queryForObject(
+                "request client không được xóa hay nhân đôi báo cáo server-owned");
+        assertEquals(AvatarArchetypeEvaluationService.VERSION, jdbcTemplate.queryForObject(
                 "select rubric_version from interview_report where session_id = ?", String.class, id),
-                "rubric sai không được ghi đè báo cáo đang có");
+                "request client không được ghi đè báo cáo đang có");
 
         // rubricVersion bắt buộc
         expect(call(post("/api/v1/mock-interviews/" + id + "/evaluation",
                 evaluationBody(goodRubric(), "  ")), candidate), 400, null);
         assertEquals(1, count("select count(*) from interview_report"));
 
-        // trần của hai ô TEXT: không chặn ở DTO thì chết ở DB và trả 500
+        // Body lỗi vẫn không được phép thay báo cáo server-owned.
         Map<String, Object> tooLong = new LinkedHashMap<>();
         tooLong.put("rubric", goodRubric());
         tooLong.put("rubricVersion", "2026-10-v1");
         tooLong.put("strengths", "s".repeat(4001));
         expect(call(post("/api/v1/mock-interviews/" + id + "/evaluation",
-                objectMapper.writeValueAsString(tooLong)), candidate), 400, "Dữ liệu không hợp lệ");
-        assertEquals(1, count("select count(*) from interview_report"));
-        assertEquals(AvatarReportEvaluator.AUTO_RUBRIC_VERSION, jdbcTemplate.queryForObject(
-                "select rubric_version from interview_report where session_id = ?", String.class, id));
-        tooLong.put("strengths", "s".repeat(4000));
-        expect(call(post("/api/v1/mock-interviews/" + id + "/evaluation",
-                objectMapper.writeValueAsString(tooLong)), candidate), 200, null);
+                objectMapper.writeValueAsString(tooLong)), candidate), 400, null);
         assertEquals(1, count("select count(*) from interview_report"),
-                "rubric AI hợp lệ thay thế báo cáo tự động, vẫn một dòng");
-        assertEquals("2026-10-v1", jdbcTemplate.queryForObject(
+                "report vẫn chỉ có một dòng");
+        assertEquals(AvatarArchetypeEvaluationService.VERSION, jdbcTemplate.queryForObject(
                 "select rubric_version from interview_report where session_id = ?", String.class, id));
     }
 
@@ -420,16 +374,16 @@ class AvatarInterviewApiIntegrationTest {
                 .path("data");
         assertEquals("COMPLETED", finished.path("session").path("status").asText());
         assertEquals(40, finished.path("transcript").size());
-        assertEquals(AvatarReportEvaluator.AUTO_RUBRIC_VERSION,
+        assertEquals(AvatarArchetypeEvaluationService.VERSION,
                 finished.path("report").path("rubricVersion").asText(),
-                "finish phải trả kèm báo cáo tự động của phiên avatar");
+                "finish phải trả kèm báo cáo archetype của phiên avatar");
     }
 
     // ==================== 10. số câu chọn + nhận xét từng câu ==========
 
     @Test
-    @DisplayName("10: questionCount là trần phiên avatar; finish tự ghi nhận xét từng câu từ transcript, AI thay được")
-    void testPerAnswerFeedbackGroundedInTranscript() throws Exception {
+    @DisplayName("10: khi AI provider lỗi, finish ghi trạng thái chưa chấm và không bịa điểm")
+    void testPerAnswerProviderFailureDoesNotInventFeedback() throws Exception {
         MvcResult started = call(post("/api/v1/mock-interviews",
                 "{\"mode\":\"AVATAR\",\"jobId\":" + job.getId() + ",\"questionCount\":3}"), candidate);
         assertEquals(200, started.getResponse().getStatus(), text(started));
@@ -447,32 +401,16 @@ class AvatarInterviewApiIntegrationTest {
             Integer score = jdbcTemplate.queryForObject(
                     "select score from interview_answers where session_id = ? and question_index = ?",
                     Integer.class, id, i);
-            assertNotNull(score, "finish phải tự chấm điểm câu " + i);
-            assertTrue(score >= 0 && score <= 100, "điểm câu phải trong 0..100, actual=" + score);
+            assertNull(score, "không có kết quả AI thì không được tự tạo điểm câu " + i);
             String feedback = jdbcTemplate.queryForObject(
                     "select feedback from interview_answers where session_id = ? and question_index = ?",
                     String.class, id, i);
-            assertNotNull(feedback, "finish phải tự ghi nhận xét câu " + i);
-            assertTrue(feedback.length() > 20, "nhận xét phải dựa trên câu trả lời thật, actual=" + feedback);
+            assertNull(feedback, "không có kết quả AI thì không được tự tạo nhận xét câu " + i);
         }
-        String firstFeedback = jdbcTemplate.queryForObject(
-                "select feedback from interview_answers where session_id = ? and question_index = 0",
-                String.class, id);
-        assertTrue(firstFeedback.contains("React"), "nhận xét phải trích nội dung ứng viên đã nói");
-
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("rubric", goodRubric());
-        body.put("rubricVersion", "2026-10-v2");
-        body.put("answers", List.of(Map.of(
-                "index", 0, "score", 42, "feedback", "AI nhận xét lại câu 0.")));
-        expect(call(post("/api/v1/mock-interviews/" + id + "/evaluation",
-                objectMapper.writeValueAsString(body)), candidate), 200, null);
-        assertEquals(42, jdbcTemplate.queryForObject(
-                "select score from interview_answers where session_id = ? and question_index = 0",
-                Integer.class, id));
-        assertEquals("AI nhận xét lại câu 0.", jdbcTemplate.queryForObject(
-                "select feedback from interview_answers where session_id = ? and question_index = 0",
-                String.class, id));
+        assertEquals(AvatarArchetypeEvaluationService.VERSION, jdbcTemplate.queryForObject(
+                "select rubric_version from interview_report where session_id = ?", String.class, id));
+        assertEquals("UNSCORED", jdbcTemplate.queryForObject(
+                "select status from interview_report where session_id = ?", String.class, id));
     }
 
     // ==================== 11. không đụng luồng có chủ ==========
@@ -496,7 +434,7 @@ class AvatarInterviewApiIntegrationTest {
         expect(turn(id, "Câu 1", "Bản nháp 1", false, null), 200, null);
         expect(call(post("/api/v1/mock-interviews/" + id + "/finish", null), candidate), 200, null);
         expect(call(post("/api/v1/mock-interviews/" + id + "/evaluation", evaluationBody(goodRubric())), candidate),
-                200, null);
+                400, "Báo cáo đã được nộp");
         expect(call(get("/api/v1/mock-interviews/" + id + "/report"), candidate), 200, null);
 
         // điểm avatar là decision-support: không tự đẩy ApplicationStatus, không đụng slot đã hẹn
@@ -506,7 +444,7 @@ class AvatarInterviewApiIntegrationTest {
                 "interview_slots phải y nguyên sau toàn bộ luồng avatar");
         // overallScore của session để trung: điểm thật nằm ở interview_report, không phải con số 0 giả
         assertNull(sessionRepository.findById(id).orElseThrow().getOverallScore());
-        assertEquals(74, reportRepository.findBySession(sessionRepository.findById(id).orElseThrow())
+        assertNull(reportRepository.findBySession(sessionRepository.findById(id).orElseThrow())
                 .orElseThrow().getOverallScore());
     }
 
@@ -520,7 +458,7 @@ class AvatarInterviewApiIntegrationTest {
         expect(turn(id, "Câu 1", "Bản nháp 1", false, null), 200, null);
         expect(call(post("/api/v1/mock-interviews/" + id + "/finish", null), candidate), 200, null);
         expect(call(post("/api/v1/mock-interviews/" + id + "/evaluation", evaluationBody(goodRubric())), candidate),
-                200, null);
+                400, "Báo cáo đã được nộp");
         assertEquals(1, count("select count(*) from interview_report"));
 
         expect(call(delete("/api/v1/mock-interviews/" + id), candidate), 200, "Đã xóa phiên luyện tập");
@@ -535,7 +473,7 @@ class AvatarInterviewApiIntegrationTest {
     // ==================== 13–14. báo cáo tự động ==========
 
     @Test
-    @DisplayName("13: finish AVATAR tự tạo báo cáo từ transcript, trả kèm trong result, không cần gọi evaluation")
+    @DisplayName("13: finish AVATAR tạo báo cáo archetype từ transcript và trả kèm trong result")
     void testFinishAutoCreatesAvatarReport() throws Exception {
         long id = startAvatar();
         expect(turn(id, "Câu 0",
@@ -549,25 +487,19 @@ class AvatarInterviewApiIntegrationTest {
                 .path("data");
         JsonNode report = finished.path("report");
         assertFalse(report.isMissingNode() || report.isNull(), "finish phải trả kèm report");
-        assertEquals(AvatarReportEvaluator.AUTO_RUBRIC_VERSION, report.path("rubricVersion").asText());
+        assertEquals(AvatarArchetypeEvaluationService.VERSION, report.path("rubricVersion").asText());
         assertEquals(id, report.path("sessionId").asLong());
-        assertTrue(report.path("chuyenMon").asInt() >= 0 && report.path("chuyenMon").asInt() <= 100);
-        assertTrue(report.path("duAn").asInt() >= 0 && report.path("duAn").asInt() <= 100);
-        assertTrue(report.path("tuDuy").asInt() >= 0 && report.path("tuDuy").asInt() <= 100);
-        assertTrue(report.path("truyenDat").asInt() >= 0 && report.path("truyenDat").asInt() <= 100);
-        assertTrue(report.path("mucKhop").asInt() >= 0 && report.path("mucKhop").asInt() <= 100);
-        int expectedTotal = (int) Math.round((report.path("chuyenMon").asInt()
-                + report.path("duAn").asInt() + report.path("tuDuy").asInt()
-                + report.path("truyenDat").asInt() + report.path("mucKhop").asInt()) / 5.0);
-        assertEquals(expectedTotal, report.path("overallScore").asInt());
-        assertFalse(report.path("strengths").asText().isBlank());
-        assertFalse(report.path("improvements").asText().isBlank());
+        assertEquals("SERVER_ARCHETYPE_RUBRIC", report.path("source").asText());
+        assertEquals("UNSCORED", report.path("status").asText());
+        assertTrue(report.path("evaluations").isArray());
+        assertEquals(1, report.path("evaluations").size(), "bản nháp chưa chốt không được đánh giá");
+        assertTrue(report.path("overallScore").isNull(), "không có AI score thì tổng điểm phải null");
         assertEquals(1, count("select count(*) from interview_report"));
 
         // GET report và GET result cùng trả báo cáo đó
         JsonNode fetched = read(call(get("/api/v1/mock-interviews/" + id + "/report"), candidate)).path("data");
         assertEquals(report.path("id").asLong(), fetched.path("id").asLong());
-        assertEquals(report.path("overallScore").asInt(), fetched.path("overallScore").asInt());
+        assertEquals(report.path("overallScore"), fetched.path("overallScore"));
         JsonNode result = read(call(get("/api/v1/mock-interviews/" + id), candidate)).path("data");
         assertEquals(report.path("id").asLong(), result.path("report").path("id").asLong());
 

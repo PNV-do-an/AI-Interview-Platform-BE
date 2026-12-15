@@ -34,6 +34,8 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -130,7 +132,8 @@ class AnswerGradingFlowTest {
         when(studyAnswerRepository.countByTopicId(TOPIC_ID)).thenReturn(1L);
         when(topicRepository.findByProgramIdOrderByTopicOrderAsc(PROGRAM_ID)).thenReturn(List.of(topic()));
         when(studyAnswerRepository.save(any(StudyAnswer.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        when(aiQuestionService.evaluateAnswer(anyString(), any(), any(), anyString()))
+        when(aiQuestionService.evaluateAnswer(eq(QuestionArchetype.DEFINITION), eq("Docker là gì?"),
+                isNull(), eq("Giải thích đáp án"), eq("Câu trả lời tự luận")))
                 .thenReturn(AnswerEvaluationResponse.builder()
                         .score(7.5)
                         .isCorrect(true)
@@ -145,8 +148,8 @@ class AnswerGradingFlowTest {
                 request("Câu trả lời tự luận"));
 
         // Assert: AI chỉ gọi 1 lần cho ESSAY, kết quả chấm được lưu nguyên vẹn dạng JSON
-        verify(aiQuestionService).evaluateAnswer("Docker là gì?", null, "Giải thích đáp án",
-                "Câu trả lời tự luận");
+        verify(aiQuestionService).evaluateAnswer(QuestionArchetype.DEFINITION, "Docker là gì?",
+                null, "Giải thích đáp án", "Câu trả lời tự luận");
         assertThat(evaluation.getScore()).isEqualTo(7.5);
 
         StudyAnswer saved = captureSavedAnswer();

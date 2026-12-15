@@ -327,7 +327,10 @@ public class MockInterviewServiceImpl implements MockInterviewService {
         InterviewSession session = ownSession(candidate, sessionId);
         if (session.getMode() == InterviewMode.AVATAR) {
             avatarEvaluationService.finish(candidate, sessionId);
-            return getResult(candidate, sessionId);
+            // finish() is intentionally non-transactional while AI runs. This self-call would
+            // bypass getResult()'s @Transactional proxy and access lazy JobDescription detached.
+            return new TransactionTemplate(transactionManager)
+                    .execute(tx -> getResult(candidate, sessionId));
         }
         return new TransactionTemplate(transactionManager).execute(tx -> finishQuiz(candidate, sessionId));
     }
