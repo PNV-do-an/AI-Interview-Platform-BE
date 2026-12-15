@@ -40,7 +40,7 @@ public class AdminAuditLog {
     private String detail;
 
     /** false = the attempt was rejected by a business rule and nothing was changed */
-    @Column(name = "succeeded", nullable = false, columnDefinition = "TINYINT(1) DEFAULT 1")
+    @Column(name = "succeeded", nullable = false, columnDefinition = "TINYINT DEFAULT 1")
     @Builder.Default
     private boolean succeeded = true;
 
