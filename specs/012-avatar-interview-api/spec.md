@@ -1,5 +1,10 @@
 # Spec 012 — Hợp đồng BE cho luồng phỏng vấn có avatar (mode AVATAR)
 
+> **Cập nhật BL-01 (2026-12-15):** phần mô tả report tự động `v1-auto-be-2026-11` bên dưới là hợp đồng lịch sử.
+> Luồng hiện tại dùng report server-owned `archetype-v1`, `source=SERVER_ARCHETYPE_RUBRIC`, gồm các evaluation
+> envelope theo từng câu. Report archetype được tạo khi `finish` và không thể bị ghi đè qua endpoint `/evaluation`.
+> Khi provider không đánh giá được, response ghi trạng thái chưa chấm và không tự gán điểm; `overallScore` có thể null.
+
 ## Bối cảnh
 
 Attachment 26/10 ("Implementation Plan — Open-Source Realistic AI Interviewer") vẽ hệ ba lớp:
