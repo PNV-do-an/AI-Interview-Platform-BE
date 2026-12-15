@@ -67,6 +67,7 @@ public class MockInterviewServiceImpl implements MockInterviewService {
     private final InterviewSeedService interviewSeedService;
     private final PlatformTransactionManager transactionManager;
     private final AiRuntimeSettings aiRuntimeSettings;
+    private final com.aiinterview.platform.service.ai.AvatarArchetypeEvaluationService avatarEvaluationService;
 
     /**
      * Mở phiên phỏng vấn. Không bọc {@code @Transactional} ở đây: với phiên AVATAR có
@@ -180,7 +181,12 @@ public class MockInterviewServiceImpl implements MockInterviewService {
         try {
             List<QuizQuestion> seeds = interviewSeedService.prepare(candidate.getId(), prepare).getQuestions().stream()
                     .limit(seedLimit)
-                    .map(seed -> QuizQuestion.of(seed.getQuestionText(), List.of(), 0))
+                    .map(seed -> {
+                        QuizQuestion question = QuizQuestion.of(seed.getQuestionText(), List.of(), 0);
+                        question.setArchetype(seed.getArchetype());
+                        question.setSourceQuestionId(seed.getQuestionId());
+                        return question;
+                    })
                     .toList();
             log.info("Phiên avatar dùng {} câu nền từ bank (JD {}, style {})",
                     seeds.size(), request.getJobId(), request.getStyle());
@@ -195,6 +201,8 @@ public class MockInterviewServiceImpl implements MockInterviewService {
     @Override
     @Transactional
     public InterviewAnswerResponse submitAnswer(User candidate, Long sessionId, SubmitAnswerRequest request) {
+        sessionRepository.findByIdForUpdate(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Interview session not found"));
         InterviewSession session = ownSession(candidate, sessionId);
         if (session.getStatus() == InterviewSessionStatus.COMPLETED) {
             throw new BadRequestException("Phiên phỏng vấn đã kết thúc");
@@ -315,8 +323,16 @@ public class MockInterviewServiceImpl implements MockInterviewService {
     }
 
     @Override
-    @Transactional
     public InterviewResultResponse finish(User candidate, Long sessionId) {
+        InterviewSession session = ownSession(candidate, sessionId);
+        if (session.getMode() == InterviewMode.AVATAR) {
+            avatarEvaluationService.finish(candidate, sessionId);
+            return getResult(candidate, sessionId);
+        }
+        return new TransactionTemplate(transactionManager).execute(tx -> finishQuiz(candidate, sessionId));
+    }
+
+    private InterviewResultResponse finishQuiz(User candidate, Long sessionId) {
         InterviewSession session = ownSession(candidate, sessionId);
         List<InterviewAnswer> answers = answerRepository.findBySessionOrderByQuestionIndexAsc(session);
         if (session.getStatus() != InterviewSessionStatus.COMPLETED) {

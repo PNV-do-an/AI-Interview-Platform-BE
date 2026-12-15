@@ -32,6 +32,11 @@ public class StudyQuestionAnswerResponse {
 
     private Boolean isCorrect;
 
+    private String rubricArchetype;
+    private Long rubricRevision;
+    private String classification;
+    @Builder.Default
+    private List<AnswerEvaluationResponse.Criterion> criteria = new ArrayList<>();
     private String feedback;
 
     private String modelAnswer;

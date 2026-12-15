@@ -58,7 +58,8 @@ class MockInterviewServiceImplTest {
     private final MockInterviewServiceImpl service = new MockInterviewServiceImpl(
             sessionRepository, answerRepository, reportRepository, jobRepository, aiEngine,
             avatarReportEvaluator, seedService,
-            mock(PlatformTransactionManager.class), aiRuntimeSettings);
+            mock(PlatformTransactionManager.class), aiRuntimeSettings,
+            mock(com.aiinterview.platform.service.ai.AvatarArchetypeEvaluationService.class));
 
     @BeforeEach
     void setUpRuntimeSettings() {

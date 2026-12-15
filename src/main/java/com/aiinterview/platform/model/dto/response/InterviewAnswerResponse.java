@@ -24,8 +24,17 @@ public class InterviewAnswerResponse {
     private Integer score;
     private Boolean correct;
     private String feedback;
+    private com.fasterxml.jackson.databind.JsonNode evaluation;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private static com.fasterxml.jackson.databind.JsonNode parseEvaluation(String json) {
+        if (json == null) return null;
+        try { return MAPPER.readTree(json); }
+        catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("Invalid stored answer evaluation", e);
+        }
+    }
 
     public static InterviewAnswerResponse from(InterviewAnswer a) {
         List<String> opts = new ArrayList<>();
@@ -47,6 +56,7 @@ public class InterviewAnswerResponse {
             }
         }
         return InterviewAnswerResponse.builder()
+                .evaluation(parseEvaluation(a.getEvaluationJson()))
                 .id(a.getId())
                 .questionIndex(a.getQuestionIndex())
                 .question(a.getQuestion())
