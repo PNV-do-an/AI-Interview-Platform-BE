@@ -11,6 +11,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -90,6 +91,26 @@ public class AdminAiPricingController {
         price.setModel(model.trim());
         price.setUnit(unit);
         price.setPriceMicroPerUnit(micro);
+        String providerPrice = text(body, "providerPriceUsdPerMillion");
+        if (!providerPrice.isBlank()) {
+            try {
+                BigDecimal parsed = new BigDecimal(providerPrice);
+                if (parsed.signum() < 0) throw new NumberFormatException();
+                price.setProviderPriceUsdPerMillion(parsed);
+            } catch (RuntimeException e) {
+                throw new BadRequestException("providerPriceUsdPerMillion phải là số không âm");
+            }
+        } else {
+            price.setProviderPriceUsdPerMillion(null);
+        }
+        String currency = text(body, "currency");
+        if (currency.isBlank()) currency = "USD";
+        if (!currency.matches("[A-Za-z]{3}")) {
+            throw new BadRequestException("currency phải gồm 3 ký tự chữ");
+        }
+        price.setCurrency(currency.toUpperCase());
+        price.setPricingSource(nullableText(body, "pricingSource"));
+        price.setPricingNotes(nullableText(body, "pricingNotes"));
         price.setEffectiveFrom(effectiveFrom);
         return price;
     }
@@ -97,5 +118,10 @@ public class AdminAiPricingController {
     private String text(Map<String, Object> body, String key) {
         Object value = body.get(key);
         return value == null ? "" : String.valueOf(value).trim();
+    }
+
+    private String nullableText(Map<String, Object> body, String key) {
+        String value = text(body, key);
+        return value.isBlank() ? null : value;
     }
 }
