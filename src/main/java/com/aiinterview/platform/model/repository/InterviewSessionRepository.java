@@ -25,6 +25,10 @@ public interface InterviewSessionRepository extends JpaRepository<InterviewSessi
     @Query("SELECT AVG(s.overallScore) FROM InterviewSession s")
     Double avgOverallScore();
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM InterviewSession s WHERE s.id = :id")
+    java.util.Optional<InterviewSession> findByIdForUpdate(@Param("id") Long id);
+
     long countByStatus(InterviewSessionStatus status);
 
     long countByCandidate(User candidate);

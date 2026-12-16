@@ -113,8 +113,8 @@ public class MockInterviewController {
     }
 
     /**
-     * POST /api/v1/mock-interviews/{id}/evaluation — tuỳ chọn: thay báo cáo tự động bằng rubric
-     * 5 chiều do AI service chấm. Chỉ thay được đúng một lần.
+     * Legacy client evaluation endpoint. A server-owned archetype report created at finish is immutable;
+     * this endpoint can only replace a legacy auto report when that historical flow is present.
      */
     @PostMapping("/{id}/evaluation")
     @PreAuthorize("hasRole('USER')")

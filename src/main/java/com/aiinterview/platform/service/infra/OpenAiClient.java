@@ -98,8 +98,15 @@ public class OpenAiClient {
                     ? parseGeminiResponse(response.getBody(), model)
                     : parseOpenAiResponse(response.getBody(), model);
         } catch (RestClientException e) {
+            log.warn("ai.provider.failure provider={} model={} status={} errorType={} exceptionType={}",
+                    provider, model,
+                    e instanceof org.springframework.web.client.HttpStatusCodeException http
+                            ? http.getStatusCode().value() : null,
+                    e instanceof org.springframework.web.client.ResourceAccessException
+                            ? "NETWORK_OR_TIMEOUT" : "UPSTREAM_ERROR",
+                    e.getClass().getSimpleName());
             throw new AIServiceException(
-                    (gemini ? "Lỗi khi gọi Gemini: " : "Lỗi khi gọi OpenAI: ") + e.getMessage(), e);
+                    (gemini ? "Lỗi khi gọi Gemini model=" : "Lỗi khi gọi OpenAI model=") + model + ": " + e.getMessage(), e);
         }
     }
 

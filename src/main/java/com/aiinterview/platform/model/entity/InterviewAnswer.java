@@ -49,6 +49,22 @@ public class InterviewAnswer {
     /** AI score 0-100 */
     private Integer score;
 
+    @Lob
+    @Column(name = "evaluation_json", columnDefinition = "TEXT")
+    @Setter(AccessLevel.NONE)
+    private String evaluationJson;
+
+    /** A finalized server evaluation is write-once, including its rubric snapshot. */
+    public void recordEvaluation(String json) {
+        if (confirmedAt == null || json == null || json.isBlank()) {
+            throw new IllegalStateException("Only confirmed answers can receive an evaluation");
+        }
+        if (evaluationJson != null) {
+            throw new IllegalStateException("Answer evaluation is immutable");
+        }
+        evaluationJson = json;
+    }
+
     /** AI feedback in Vietnamese */
     @Column(length = 2000)
     private String feedback;

@@ -228,8 +228,11 @@ public class StudyProgramServiceImpl implements StudyProgramService {
 
         AnswerEvaluationResponse evaluation = target.questionType() == QuestionType.MCQ
                 ? gradeMultipleChoice(target, request.getAnswer())
-                : aiQuestionService.evaluateAnswer(target.questionText(), target.correctAnswer(),
-                        target.explanation(), request.getAnswer());
+                : target.archetype() == null
+                        ? aiQuestionService.evaluateAnswer(target.questionText(), target.correctAnswer(),
+                                target.explanation(), request.getAnswer())
+                        : aiQuestionService.evaluateAnswer(target.archetype(), target.questionText(), target.correctAnswer(),
+                                target.explanation(), request.getAnswer());
 
         transactionTemplate.executeWithoutResult(status -> {
             StudyTopic topic = findOwnedTopic(userId, topicId);
@@ -246,7 +249,7 @@ public class StudyProgramServiceImpl implements StudyProgramService {
         Question question = questionRepository.findByIdAndTopicId(questionId, topicId)
                 .orElseThrow(() -> new ResourceNotFoundException("Câu hỏi không tồn tại trong topic này"));
         return new AnswerTarget(question.getId(), question.getQuestionType(), question.getQuestionText(),
-                question.getCorrectAnswer(), question.getExplanation());
+                question.getCorrectAnswer(), question.getExplanation(), question.getArchetype());
     }
 
     /** MCQ chấm bằng {@code correct_answer} (key "A"), không gọi AI để tiết kiệm và không trễ. */
@@ -354,7 +357,11 @@ public class StudyProgramServiceImpl implements StudyProgramService {
                 .attemptCount(answer.getAttemptCount())
                 .submittedAt(answer.getSubmittedAt());
         if (evaluation != null) {
-            builder.feedback(evaluation.getFeedback())
+            builder.rubricArchetype(evaluation.getRubricArchetype())
+                    .rubricRevision(evaluation.getRubricRevision())
+                    .classification(evaluation.getClassification())
+                    .criteria(evaluation.getCriteria())
+                    .feedback(evaluation.getFeedback())
                     .modelAnswer(evaluation.getModelAnswer())
                     .strengths(new ArrayList<>(evaluation.getStrengths()))
                     .improvements(new ArrayList<>(evaluation.getImprovements()));
@@ -573,6 +580,6 @@ public class StudyProgramServiceImpl implements StudyProgramService {
 
     // Dữ liệu cần để chấm một câu, đọc trong TX ngắn rồi dùng ngoài TX.
     private record AnswerTarget(Long questionId, QuestionType questionType, String questionText,
-                                String correctAnswer, String explanation) {
+                                String correctAnswer, String explanation, com.aiinterview.platform.model.enums.QuestionArchetype archetype) {
     }
 }

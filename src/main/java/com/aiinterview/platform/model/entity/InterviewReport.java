@@ -25,23 +25,17 @@ public class InterviewReport {
     @JoinColumn(name = "session_id", nullable = false, unique = true)
     private InterviewSession session;
 
-    @Column(nullable = false)
-    private int chuyenMon;
+    private Integer chuyenMon;
 
-    @Column(nullable = false)
-    private int duAn;
+    private Integer duAn;
 
-    @Column(nullable = false)
-    private int tuDuy;
+    private Integer tuDuy;
 
-    @Column(nullable = false)
-    private int truyenDat;
+    private Integer truyenDat;
 
-    @Column(nullable = false)
-    private int mucKhop;
+    private Integer mucKhop;
 
-    @Column(nullable = false)
-    private int overallScore;
+    private Integer overallScore;
 
     @Column(columnDefinition = "TEXT")
     private String strengths;
@@ -51,6 +45,13 @@ public class InterviewReport {
 
     @Column(nullable = false)
     private String rubricVersion;
+
+    private String source;
+    private String status;
+
+    @Lob
+    @Column(name = "evaluations_json", columnDefinition = "TEXT")
+    private String evaluationsJson;
 
     @Column(updatable = false)
     private LocalDateTime createdAt;

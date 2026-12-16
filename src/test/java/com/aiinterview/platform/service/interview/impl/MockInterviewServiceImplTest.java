@@ -72,6 +72,7 @@ class MockInterviewServiceImplTest {
             sessionRepository, answerRepository, reportRepository, jobRepository, aiEngine,
             avatarReportEvaluator, seedService,
             mock(PlatformTransactionManager.class), aiRuntimeSettings,
+            mock(com.aiinterview.platform.service.ai.AvatarArchetypeEvaluationService.class),
             userCvRepository, interviewContextService, geminiLiveTokenService,
             aiLiveReportService, aiRateLimiter, new ObjectMapper());
 

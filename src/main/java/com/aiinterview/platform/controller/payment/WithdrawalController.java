@@ -40,19 +40,19 @@ public class WithdrawalController {
     }
 
     @GetMapping("/admin/pending")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','STAFF')")
     public ResponseEntity<ApiResponse<List<WithdrawalResponse>>> pending() {
         return ResponseEntity.ok(ApiResponse.success(withdrawalService.getPending().stream().map(WithdrawalResponse::from).collect(Collectors.toList())));
     }
 
     @PostMapping("/admin/{id}/approve")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','STAFF')")
     public ResponseEntity<ApiResponse<WithdrawalResponse>> approve(@PathVariable Long id, @RequestParam(required = false) String note) {
         return ResponseEntity.ok(ApiResponse.success(WithdrawalResponse.from(withdrawalService.approve(id, note))));
     }
 
     @PostMapping("/admin/{id}/reject")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','STAFF')")
     public ResponseEntity<ApiResponse<WithdrawalResponse>> reject(@PathVariable Long id, @RequestParam(required = false) String note) {
         return ResponseEntity.ok(ApiResponse.success(WithdrawalResponse.from(withdrawalService.reject(id, note))));
     }

@@ -5,6 +5,7 @@ import lombok.*;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.math.BigDecimal;
 
 /**
  * Một dòng đơn giá theo {@code (provider, model, unit)} có hiệu lực từ một mốc thời gian.
@@ -40,6 +41,18 @@ public class AiPrice {
 
     @Column(name = "price_micro_per_unit", nullable = false)
     private Long priceMicroPerUnit;
+
+    @Column(name = "provider_price_usd_per_million", precision = 18, scale = 6)
+    private BigDecimal providerPriceUsdPerMillion;
+
+    @Column(name = "currency", length = 3, nullable = false)
+    private String currency = "USD";
+
+    @Column(name = "pricing_source", length = 500)
+    private String pricingSource;
+
+    @Column(name = "pricing_notes", length = 500)
+    private String pricingNotes;
 
     @Column(name = "effective_from", nullable = false)
     private Instant effectiveFrom;

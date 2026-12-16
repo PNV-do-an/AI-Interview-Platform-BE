@@ -77,6 +77,7 @@ public class MockInterviewServiceImpl implements MockInterviewService {
     private final InterviewSeedService interviewSeedService;
     private final PlatformTransactionManager transactionManager;
     private final AiRuntimeSettings aiRuntimeSettings;
+    private final com.aiinterview.platform.service.ai.AvatarArchetypeEvaluationService avatarEvaluationService;
     private final UserCvRepository userCvRepository;
     private final InterviewContextService interviewContextService;
     private final GeminiLiveTokenService geminiLiveTokenService;
@@ -213,7 +214,12 @@ public class MockInterviewServiceImpl implements MockInterviewService {
         try {
             List<QuizQuestion> seeds = interviewSeedService.prepare(candidate.getId(), prepare).getQuestions().stream()
                     .limit(seedLimit)
-                    .map(seed -> QuizQuestion.of(seed.getQuestionText(), List.of(), 0))
+                    .map(seed -> {
+                        QuizQuestion question = QuizQuestion.of(seed.getQuestionText(), List.of(), 0);
+                        question.setArchetype(seed.getArchetype());
+                        question.setSourceQuestionId(seed.getQuestionId());
+                        return question;
+                    })
                     .toList();
             log.info("Phiên avatar dùng {} câu nền từ bank (JD {}, style {})",
                     seeds.size(), request.getJobId(), request.getStyle());
@@ -228,6 +234,8 @@ public class MockInterviewServiceImpl implements MockInterviewService {
     @Override
     @Transactional
     public InterviewAnswerResponse submitAnswer(User candidate, Long sessionId, SubmitAnswerRequest request) {
+        sessionRepository.findByIdForUpdate(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Interview session not found"));
         InterviewSession session = ownSession(candidate, sessionId);
         if (session.getStatus() == InterviewSessionStatus.COMPLETED) {
             throw new BadRequestException("Phiên phỏng vấn đã kết thúc");
@@ -371,18 +379,26 @@ public class MockInterviewServiceImpl implements MockInterviewService {
     @Override
     public InterviewResultResponse finish(User candidate, Long sessionId) {
         InterviewSession session = ownSession(candidate, sessionId);
+        if (session.getMode() == InterviewMode.AVATAR) {
+            avatarEvaluationService.finish(candidate, sessionId);
+            // finish() is intentionally non-transactional while AI runs. This self-call would
+            // bypass getResult()'s @Transactional proxy and access lazy JobDescription detached.
+            return new TransactionTemplate(transactionManager)
+                    .execute(tx -> getResult(candidate, sessionId));
+        }
+        if (session.getMode() == InterviewMode.AI_LIVE) {
+            // Keep the Gemini evaluation outside a long-running DB transaction.
+            return finishQuiz(candidate, sessionId);
+        }
+        return new TransactionTemplate(transactionManager).execute(tx -> finishQuiz(candidate, sessionId));
+    }
+
+    private InterviewResultResponse finishQuiz(User candidate, Long sessionId) {
+        InterviewSession session = ownSession(candidate, sessionId);
         List<InterviewAnswer> answers = answerRepository.findBySessionOrderByQuestionIndexAsc(session);
         boolean needsClose = session.getStatus() != InterviewSessionStatus.COMPLETED;
 
-        if (session.getMode() == InterviewMode.AVATAR) {
-            // Giữ nguyên ngữ nghĩa cũ: đóng phiên + báo cáo rubric trong cùng một transaction.
-            new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-                if (needsClose) {
-                    closeSession(session, answers);
-                }
-                ensureAvatarReport(session, answers);
-            });
-        } else if (session.getMode() == InterviewMode.AI_LIVE) {
+        if (session.getMode() == InterviewMode.AI_LIVE) {
             // Transaction ngắn chỉ cho phần ghi DB; báo cáo AI chạy sau đó, không giữ connection.
             if (needsClose) {
                 new TransactionTemplate(transactionManager)
