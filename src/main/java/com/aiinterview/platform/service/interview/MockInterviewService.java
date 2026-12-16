@@ -8,6 +8,7 @@ import com.aiinterview.platform.model.dto.response.InterviewReportResponse;
 import com.aiinterview.platform.model.dto.response.InterviewResultResponse;
 import com.aiinterview.platform.model.dto.response.InterviewRuntimeConfigResponse;
 import com.aiinterview.platform.model.dto.response.InterviewSessionResponse;
+import com.aiinterview.platform.model.dto.response.LiveSessionTokenResponse;
 import com.aiinterview.platform.model.entity.User;
 import org.springframework.data.domain.Page;
 
@@ -22,6 +23,12 @@ public interface MockInterviewService {
     InterviewRuntimeConfigResponse getRuntimeConfig(User candidate);
 
     InterviewAnswerResponse submitAnswer(User candidate, Long sessionId, SubmitAnswerRequest request);
+
+    /**
+     * Cấp ephemeral token Gemini Live cho phiên AI_LIVE đang mở của chính ứng viên.
+     * Token ngắn hạn thay cho API key; cấu hình buổi phỏng vấn do BE khoá vào token.
+     */
+    LiveSessionTokenResponse mintLiveToken(User candidate, Long sessionId);
 
     /** Kết thúc phiên; phiên AVATAR tự tạo báo cáo rubric từ transcript, không cần ứng viên nộp. */
     InterviewResultResponse finish(User candidate, Long sessionId);

@@ -11,6 +11,7 @@ import com.aiinterview.platform.model.dto.response.InterviewResultResponse;
 import com.aiinterview.platform.model.dto.response.InterviewRuntimeConfigResponse;
 import com.aiinterview.platform.model.dto.response.InterviewSessionResponse;
 import com.aiinterview.platform.model.dto.response.InterviewSeedPlanResponse;
+import com.aiinterview.platform.model.dto.response.LiveSessionTokenResponse;
 import com.aiinterview.platform.model.entity.User;
 import com.aiinterview.platform.model.repository.UserRepository;
 import com.aiinterview.platform.security.utils.SecurityUtils;
@@ -87,6 +88,17 @@ public class MockInterviewController {
             @Valid @RequestBody SubmitAnswerRequest request) {
         User candidate = SecurityUtils.getCurrentUser(userRepository);
         return ResponseEntity.ok(ApiResponse.success(mockInterviewService.submitAnswer(candidate, id, request)));
+    }
+
+    /**
+     * POST /api/v1/mock-interviews/{id}/live-token — cấp ephemeral token Gemini Live
+     * cho phiên AI_LIVE đang mở. API key chỉ nằm ở BE.
+     */
+    @PostMapping("/{id}/live-token")
+    @PreAuthorize("hasRole('USER')")
+    public ResponseEntity<ApiResponse<LiveSessionTokenResponse>> mintLiveToken(@PathVariable Long id) {
+        User candidate = SecurityUtils.getCurrentUser(userRepository);
+        return ResponseEntity.ok(ApiResponse.success(mockInterviewService.mintLiveToken(candidate, id)));
     }
 
     /**

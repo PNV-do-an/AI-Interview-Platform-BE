@@ -37,6 +37,17 @@ public class InterviewSession {
     /** Topic for KNOWLEDGE mode (e.g. "Java Spring Boot") */
     private String topic;
 
+    /**
+     * CV snapshot dùng cho phiên AI_LIVE. Giữ id thường thay vì {@code @ManyToOne} vì entity
+     * có thể bị đọc ngoài transaction ({@code open-in-view: false}).
+     */
+    private Long cvId;
+
+    /** Interview context JSON (CV + JD + chủ đề đào sâu) do BE dựng khi mở phiên AI_LIVE. */
+    @Lob
+    @Column(columnDefinition = "TEXT")
+    private String contextJson;
+
     /** Số câu ứng viên chọn (3..10); AVATAR dùng làm trần lượt hội thoại. */
     @Column(nullable = false, columnDefinition = "int default 5")
     @Builder.Default

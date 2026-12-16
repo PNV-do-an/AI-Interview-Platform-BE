@@ -11,16 +11,24 @@ import com.aiinterview.platform.model.dto.response.QuizQuestionResponse;
 import com.aiinterview.platform.model.entity.InterviewSession;
 import com.aiinterview.platform.model.entity.JobDescription;
 import com.aiinterview.platform.model.entity.User;
+import com.aiinterview.platform.model.entity.UserCv;
 import com.aiinterview.platform.model.enums.InterviewMode;
 import com.aiinterview.platform.model.enums.InterviewStyle;
 import com.aiinterview.platform.model.repository.InterviewAnswerRepository;
 import com.aiinterview.platform.model.repository.InterviewReportRepository;
 import com.aiinterview.platform.model.repository.InterviewSessionRepository;
 import com.aiinterview.platform.model.repository.JobDescriptionRepository;
+import com.aiinterview.platform.model.repository.UserCvRepository;
 import com.aiinterview.platform.service.admin.AiRuntimeSettings;
 import com.aiinterview.platform.service.ai.AvatarReportEvaluator;
 import com.aiinterview.platform.service.ai.InterviewAiEngine;
+import com.aiinterview.platform.service.ai.credit.AiRateLimiter;
+import com.aiinterview.platform.service.interview.AiLiveReportService;
+import com.aiinterview.platform.service.interview.GeminiLiveTokenService;
+import com.aiinterview.platform.service.interview.InterviewContext;
+import com.aiinterview.platform.service.interview.InterviewContextService;
 import com.aiinterview.platform.service.interview.InterviewSeedService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -54,12 +62,19 @@ class MockInterviewServiceImplTest {
     private final AvatarReportEvaluator avatarReportEvaluator = mock(AvatarReportEvaluator.class);
     private final InterviewSeedService seedService = mock(InterviewSeedService.class);
     private final AiRuntimeSettings aiRuntimeSettings = mock(AiRuntimeSettings.class);
+    private final UserCvRepository userCvRepository = mock(UserCvRepository.class);
+    private final InterviewContextService interviewContextService = mock(InterviewContextService.class);
+    private final GeminiLiveTokenService geminiLiveTokenService = mock(GeminiLiveTokenService.class);
+    private final AiLiveReportService aiLiveReportService = mock(AiLiveReportService.class);
+    private final AiRateLimiter aiRateLimiter = mock(AiRateLimiter.class);
 
     private final MockInterviewServiceImpl service = new MockInterviewServiceImpl(
             sessionRepository, answerRepository, reportRepository, jobRepository, aiEngine,
             avatarReportEvaluator, seedService,
             mock(PlatformTransactionManager.class), aiRuntimeSettings,
-            mock(com.aiinterview.platform.service.ai.AvatarArchetypeEvaluationService.class));
+            mock(com.aiinterview.platform.service.ai.AvatarArchetypeEvaluationService.class),
+            userCvRepository, interviewContextService, geminiLiveTokenService,
+            aiLiveReportService, aiRateLimiter, new ObjectMapper());
 
     @BeforeEach
     void setUpRuntimeSettings() {
@@ -228,6 +243,47 @@ class MockInterviewServiceImplTest {
         // Assert
         verify(seedService, never()).prepare(anyLong(), any());
         verify(aiEngine).generateMockQuestions(any(JobDescription.class), any(Integer.class));
+    }
+
+    @Test
+    void requiresALatestCvBeforeOpeningAiLiveSession() {
+        givenJob();
+        when(userCvRepository.findTopByUserIdOrderByUpdatedAtDesc(USER_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.start(candidate(), aiLiveRequest()))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("CV");
+
+        verifyNoInteractions(geminiLiveTokenService);
+    }
+
+    @Test
+    void storesCvSnapshotAndInterviewContextOnAiLiveSession() {
+        givenJob();
+        UserCv cv = new UserCv();
+        cv.setId(31L);
+        when(userCvRepository.findTopByUserIdOrderByUpdatedAtDesc(USER_ID)).thenReturn(Optional.of(cv));
+        InterviewContext context = new InterviewContext("vi-VN", 15, 5, "Ứng viên backend.",
+                List.of("Java"), List.of(), List.of(), List.of("Spring Boot"), List.of("Java"));
+        when(interviewContextService.build(any(), any(), any(Integer.class))).thenReturn(context);
+        when(sessionRepository.save(any(InterviewSession.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        InterviewSessionResponse response = service.start(candidate(), aiLiveRequest());
+
+        assertThat(response.getMode()).isEqualTo(InterviewMode.AI_LIVE);
+        ArgumentCaptor<InterviewSession> saved = ArgumentCaptor.forClass(InterviewSession.class);
+        verify(sessionRepository).save(saved.capture());
+        assertThat(saved.getValue().getCvId()).isEqualTo(31L);
+        assertThat(saved.getValue().getContextJson()).contains("vi-VN").contains("Spring Boot");
+    }
+
+    private static StartInterviewRequest aiLiveRequest() {
+        StartInterviewRequest request = new StartInterviewRequest();
+        request.setMode(InterviewMode.AI_LIVE);
+        request.setJobId(JOB_ID);
+        request.setQuestionCount(5);
+        return request;
     }
 
     private static User candidate() {

@@ -68,6 +68,8 @@ public class TopCvImportServiceImpl implements TopCvImportService {
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(25);
+    private static final String DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 
     private static final Set<String> KNOWN_SKILLS = new LinkedHashSet<>(List.of(
             "java", "spring", "spring boot", "spring mvc", "hibernate", "jpa", "maven", "gradle",
@@ -117,6 +119,11 @@ public class TopCvImportServiceImpl implements TopCvImportService {
 
     @PostConstruct
     void initHttpClient() {
+        // Compose forward TOPCV_USER_AGENT dù rỗng: rỗng phải rơi về UA mặc định
+        // thay vì gửi header User-Agent trống (dễ bị Cloudflare chặn hơn).
+        if (userAgent == null || userAgent.isBlank()) {
+            userAgent = DEFAULT_USER_AGENT;
+        }
         HttpClient.Builder builder = HttpClient.newBuilder()
                 .connectTimeout(CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NORMAL);
@@ -137,6 +144,28 @@ public class TopCvImportServiceImpl implements TopCvImportService {
     @Transactional
     public TopCvImportResult importJob(String rawUrl) {
         return createJob(prepare(rawUrl));
+    }
+
+    /**
+     * Cùng pipeline bóc tách + lưu DB, nhưng nguồn HTML do admin cung cấp từ trình duyệt.
+     * Chỉ nhận HTML của trang chi tiết để không biến trang danh sách thành một JD rác.
+     */
+    @Override
+    @Transactional
+    public TopCvImportResult importJobHtml(String rawUrl, String html) {
+        URI uri = validateUrl(rawUrl);
+        if (html == null || html.isBlank()) {
+            throw new BadRequestException("HTML không được để trống");
+        }
+        if (!isJobDetailUrl(uri)) {
+            throw new BadRequestException(
+                    "Hãy dán HTML của trang chi tiết tin tuyển dụng (URL chứa /viec-lam/ hoặc /it-jobs/)");
+        }
+        ParsedJd jd = parse(html);
+        if (jd.title == null || jd.title.isBlank()) {
+            throw new BadRequestException("Không bóc tách được tiêu đề tin tuyển dụng từ HTML này");
+        }
+        return createJob(new Draft(uri, jd));
     }
 
     /** Tải và bóc tách JD, chưa đụng tới DB — an toàn để chạy song song. */
@@ -462,7 +491,8 @@ public class TopCvImportServiceImpl implements TopCvImportService {
                             "Trang " + uri.getHost() + " đang chặn truy cập tự động (Cloudflare HTTP 403). "
                                     + "Cấu hình TOPCV_COOKIE (cookie cf_clearance từ trình duyệt), "
                                     + "TOPCV_PROXY_URL (proxy IP khác) hoặc TOPCV_SCRAPER_API_URL "
-                                    + "(dịch vụ scraping) rồi thử lại.");
+                                    + "(dịch vụ scraping) rồi thử lại. Hoặc dùng Import từ HTML: mở trang "
+                                    + "bằng trình duyệt và dán HTML vào màn kiểm duyệt.");
                 }
                 throw new BadRequestException(uri.getHost() + " trả về HTTP " + status
                         + ", không tải được tin tuyển dụng");
