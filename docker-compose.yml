@@ -91,6 +91,17 @@ services:
       AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com/v1}
       AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
       AI_EVAL_MODEL: ${AI_EVAL_MODEL:-gpt-4o-mini}
+      # Gemini Live (mode AI_LIVE): key riêng + model/voice/thời lượng.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      AI_LIVE_MODEL: ${AI_LIVE_MODEL:-gemini-4-live}
+      AI_LIVE_VOICE: ${AI_LIVE_VOICE:-Aoede}
+      AI_LIVE_MAX_MINUTES: ${AI_LIVE_MAX_MINUTES:-15}
+      AI_LIVE_TOKEN_TTL_MINUTES: ${AI_LIVE_TOKEN_TTL_MINUTES:-30}
+      # Import JD TopCV/ITviec: forward cấu hình app.topcv.* từ .env.
+      TOPCV_COOKIE: ${TOPCV_COOKIE:-}
+      TOPCV_PROXY_URL: ${TOPCV_PROXY_URL:-}
+      TOPCV_SCRAPER_API_URL: ${TOPCV_SCRAPER_API_URL:-}
+      TOPCV_USER_AGENT: ${TOPCV_USER_AGENT:-}
       # OAuth provider: các service đọc thẳng tên biến qua @Value("${GOOGLE_CLIENT_ID:}"),
       # nên compose BẮT BUỘC phải forward — thiếu dòng nào là container thấy rỗng và
       # /auth/google trả 401 "chưa được cấu hình" dù .env/render.yaml đã có giá trị.

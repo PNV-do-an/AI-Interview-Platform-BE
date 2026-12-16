@@ -1,6 +1,7 @@
 package com.aiinterview.platform.service.interview.impl;
 
 import com.aiinterview.platform.common.exception.AiFeatureDisabledException;
+import com.aiinterview.platform.common.exception.AIServiceException;
 import com.aiinterview.platform.common.exception.BadRequestException;
 import com.aiinterview.platform.common.exception.ForbiddenException;
 import com.aiinterview.platform.common.exception.ResourceNotFoundException;
@@ -14,12 +15,14 @@ import com.aiinterview.platform.model.dto.response.InterviewResultResponse;
 import com.aiinterview.platform.model.dto.response.InterviewRuntimeConfigResponse;
 import com.aiinterview.platform.model.dto.response.InterviewSessionResponse;
 import com.aiinterview.platform.model.dto.response.InterviewTranscriptEntry;
+import com.aiinterview.platform.model.dto.response.LiveSessionTokenResponse;
 import com.aiinterview.platform.model.entity.InterviewAnswer;
 import com.aiinterview.platform.model.entity.InterviewReport;
 import com.aiinterview.platform.model.entity.InterviewSession;
 import com.aiinterview.platform.model.entity.QuizQuestion;
 import com.aiinterview.platform.model.entity.JobDescription;
 import com.aiinterview.platform.model.entity.User;
+import com.aiinterview.platform.model.entity.UserCv;
 import com.aiinterview.platform.model.enums.InterviewMode;
 import com.aiinterview.platform.model.enums.InterviewPlan;
 import com.aiinterview.platform.model.enums.InterviewSessionStatus;
@@ -27,11 +30,18 @@ import com.aiinterview.platform.model.repository.InterviewAnswerRepository;
 import com.aiinterview.platform.model.repository.InterviewReportRepository;
 import com.aiinterview.platform.model.repository.InterviewSessionRepository;
 import com.aiinterview.platform.model.repository.JobDescriptionRepository;
+import com.aiinterview.platform.model.repository.UserCvRepository;
+import com.aiinterview.platform.service.interview.AiLiveReportService;
+import com.aiinterview.platform.service.interview.GeminiLiveTokenService;
+import com.aiinterview.platform.service.interview.InterviewContext;
+import com.aiinterview.platform.service.interview.InterviewContextService;
 import com.aiinterview.platform.service.interview.InterviewSeedService;
 import com.aiinterview.platform.service.interview.MockInterviewService;
 import com.aiinterview.platform.service.admin.AiRuntimeSettings;
 import com.aiinterview.platform.service.ai.AvatarReportEvaluator;
 import com.aiinterview.platform.service.ai.InterviewAiEngine;
+import com.aiinterview.platform.service.ai.credit.AiRateLimiter;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -67,6 +77,12 @@ public class MockInterviewServiceImpl implements MockInterviewService {
     private final InterviewSeedService interviewSeedService;
     private final PlatformTransactionManager transactionManager;
     private final AiRuntimeSettings aiRuntimeSettings;
+    private final UserCvRepository userCvRepository;
+    private final InterviewContextService interviewContextService;
+    private final GeminiLiveTokenService geminiLiveTokenService;
+    private final AiLiveReportService aiLiveReportService;
+    private final AiRateLimiter aiRateLimiter;
+    private final ObjectMapper objectMapper;
 
     /**
      * Mở phiên phỏng vấn. Không bọc {@code @Transactional} ở đây: với phiên AVATAR có
@@ -142,6 +158,23 @@ public class MockInterviewServiceImpl implements MockInterviewService {
             session.setTopic(session.getJob().getTitle());
             // Có style = user lấy bộ câu nền từ bank; bỏ trống thì avatar tự sinh câu như trước.
             session.setQuestions(new ArrayList<>(seeds));
+        } else if (request.getMode() == InterviewMode.AI_LIVE) {
+            // Quy trình AI call: CV đã phân tích + JD -> interview context -> Gemini Live.
+            session.setJob(requireJob(request.getJobId(),
+                    "Vui lòng chọn tin tuyển dụng cho phiên phỏng vấn AI Live"));
+            session.setTopic(session.getJob().getTitle());
+            UserCv cv = userCvRepository.findTopByUserIdOrderByUpdatedAtDesc(candidate.getId())
+                    .orElseThrow(() -> new BadRequestException(
+                            "Vui lòng tải CV trước khi bắt đầu phỏng vấn AI Live"));
+            session.setCvId(cv.getId());
+            // Câu hỏi do Gemini Live sinh trong hội thoại, không lấy từ bank.
+            session.setQuestions(new ArrayList<>());
+            InterviewContext context = interviewContextService.build(cv, session.getJob(), allowedCount);
+            try {
+                session.setContextJson(objectMapper.writeValueAsString(context));
+            } catch (Exception e) {
+                throw new AIServiceException("Không lưu được interview context", e);
+            }
         } else if (request.getMode() == InterviewMode.MOCK) {
             session.setJob(requireJob(request.getJobId(),
                     "Vui lòng chọn tin tuyển dụng để luyện phỏng vấn mô phỏng"));
@@ -199,7 +232,7 @@ public class MockInterviewServiceImpl implements MockInterviewService {
         if (session.getStatus() == InterviewSessionStatus.COMPLETED) {
             throw new BadRequestException("Phiên phỏng vấn đã kết thúc");
         }
-        if (session.getMode() == InterviewMode.AVATAR) {
+        if (isConversational(session.getMode())) {
             if (!isPresent(request.getAnswerText())) {
                 throw new BadRequestException("Câu trả lời không được để trống");
             }
@@ -314,30 +347,153 @@ public class MockInterviewServiceImpl implements MockInterviewService {
         return InterviewAnswerResponse.from(answer);
     }
 
+    /**
+     * Cấp ephemeral token Gemini Live cho phiên AI_LIVE đang mở của chính ứng viên.
+     * Không cần transaction: chỉ đọc session + context đã lưu và gọi HTTP tới Google.
+     */
     @Override
-    @Transactional
+    public LiveSessionTokenResponse mintLiveToken(User candidate, Long sessionId) {
+        InterviewSession session = ownSession(candidate, sessionId);
+        if (session.getMode() != InterviewMode.AI_LIVE) {
+            throw new BadRequestException("Chỉ phiên phỏng vấn AI Live mới cần token thoại");
+        }
+        if (session.getStatus() != InterviewSessionStatus.IN_PROGRESS) {
+            throw new BadRequestException("Phiên phỏng vấn đã kết thúc");
+        }
+        // Cùng bộ đếm sliding-window với các feature AI khác để chặn spam mint token.
+        aiRateLimiter.acquire(String.valueOf(candidate.getId()), "AI_INTERVIEW_LIVE_TOKEN");
+        InterviewContext context = readContext(session);
+        String instruction = interviewContextService.systemInstruction(
+                context, session.getTopic(), null);
+        return geminiLiveTokenService.mint(instruction);
+    }
+
+    @Override
     public InterviewResultResponse finish(User candidate, Long sessionId) {
         InterviewSession session = ownSession(candidate, sessionId);
         List<InterviewAnswer> answers = answerRepository.findBySessionOrderByQuestionIndexAsc(session);
-        if (session.getStatus() != InterviewSessionStatus.COMPLETED) {
-            if (session.getMode() != InterviewMode.AVATAR) {
-                double avg = answers.stream()
-                        .filter(a -> a.getScore() != null)
-                        .mapToInt(InterviewAnswer::getScore)
-                        .average()
-                        .orElse(0);
-                session.setOverallScore(answers.isEmpty() ? 0 : (int) Math.round(avg));
-            }
-            // Phiên avatar để overallScore null: điểm thật nằm ở interview_report, không phải trung bình 0.
-            session.setStatus(InterviewSessionStatus.COMPLETED);
-            session.setCompletedAt(LocalDateTime.now());
-            sessionRepository.save(session);
-        }
+        boolean needsClose = session.getStatus() != InterviewSessionStatus.COMPLETED;
+
         if (session.getMode() == InterviewMode.AVATAR) {
-            // Kết thúc là có báo cáo ngay; ứng viên không phải bấm nộp rubric.
+            // Giữ nguyên ngữ nghĩa cũ: đóng phiên + báo cáo rubric trong cùng một transaction.
+            new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                if (needsClose) {
+                    closeSession(session, answers);
+                }
+                ensureAvatarReport(session, answers);
+            });
+        } else if (session.getMode() == InterviewMode.AI_LIVE) {
+            // Transaction ngắn chỉ cho phần ghi DB; báo cáo AI chạy sau đó, không giữ connection.
+            if (needsClose) {
+                new TransactionTemplate(transactionManager)
+                        .executeWithoutResult(status -> closeSession(session, answers));
+            }
+            ensureAiLiveReport(sessionId);
+        } else if (needsClose) {
+            new TransactionTemplate(transactionManager)
+                    .executeWithoutResult(status -> closeSession(session, answers));
+        }
+        // Gọi getResult qua self-invocation sẽ bỏ qua @Transactional của nó;
+        // mở transaction tường minh để lazy JobDescription trong response đọc được.
+        return new TransactionTemplate(transactionManager).execute(status -> getResult(candidate, sessionId));
+    }
+
+    private void closeSession(InterviewSession session, List<InterviewAnswer> answers) {
+        if (!isConversational(session.getMode())) {
+            double avg = answers.stream()
+                    .filter(a -> a.getScore() != null)
+                    .mapToInt(InterviewAnswer::getScore)
+                    .average()
+                    .orElse(0);
+            session.setOverallScore(answers.isEmpty() ? 0 : (int) Math.round(avg));
+        }
+        // Phiên hội thoại để overallScore null: điểm thật nằm ở interview_report.
+        session.setStatus(InterviewSessionStatus.COMPLETED);
+        session.setCompletedAt(LocalDateTime.now());
+        sessionRepository.save(session);
+    }
+
+    /**
+     * Báo cáo AI cho phiên AI_LIVE: gọi Gemini chấm từ transcript + context; lỗi AI
+     * (thiếu key, hết credit, output sai) thì rơi về rubric tất định để buổi phỏng vấn
+     * luôn có báo cáo.
+     */
+    private void ensureAiLiveReport(Long sessionId) {
+        InterviewSession session = sessionRepository.findById(sessionId).orElse(null);
+        if (session == null) {
+            return;
+        }
+        InterviewReport existing = reportRepository.findBySession(session).orElse(null);
+        if (existing != null
+                && !AvatarReportEvaluator.AUTO_RUBRIC_VERSION.equals(existing.getRubricVersion())) {
+            return;
+        }
+        List<InterviewAnswer> answers = answerRepository.findBySessionOrderByQuestionIndexAsc(session);
+        if (answers.isEmpty()) {
+            ensureAvatarReport(session, answers);
+            return;
+        }
+        try {
+            AiLiveReportService.Evaluation evaluation = aiLiveReportService.evaluate(
+                    readContext(session), session.getTopic(), answers);
+            applyAiLiveAnswerFeedback(answers, evaluation.answers());
+            InterviewReport report = existing != null
+                    ? existing
+                    : InterviewReport.builder().session(session).build();
+            report.setChuyenMon(evaluation.chuyenMon());
+            report.setDuAn(evaluation.duAn());
+            report.setTuDuy(evaluation.tuDuy());
+            report.setTruyenDat(evaluation.truyenDat());
+            report.setMucKhop(evaluation.mucKhop());
+            report.setOverallScore(evaluation.overallScore());
+            report.setStrengths(evaluation.strengths());
+            report.setImprovements(evaluation.improvements());
+            report.setRubricVersion(AiLiveReportService.RUBRIC_VERSION);
+            InterviewReport saved = reportRepository.save(report);
+            log.info("AI Live evaluation stored: reportId={}, sessionId={}, overallScore={}",
+                    saved.getId(), sessionId, saved.getOverallScore());
+        } catch (RuntimeException e) {
+            log.warn("Không sinh được báo cáo AI cho phiên {} ({}): dùng rubric tất định",
+                    sessionId, e.getMessage());
             ensureAvatarReport(session, answers);
         }
-        return getResult(candidate, sessionId);
+    }
+
+    /** Ghi nhận xét từng lượt do AI chấm; index lạ bị bỏ qua, không tạo dòng mới. */
+    private void applyAiLiveAnswerFeedback(List<InterviewAnswer> answers,
+                                           Map<Integer, AiLiveReportService.AnswerFeedback> byIndex) {
+        if (byIndex == null || byIndex.isEmpty()) {
+            return;
+        }
+        List<InterviewAnswer> changed = new ArrayList<>();
+        for (InterviewAnswer answer : answers) {
+            AiLiveReportService.AnswerFeedback feedback = byIndex.get(answer.getQuestionIndex());
+            if (feedback == null) {
+                continue;
+            }
+            answer.setScore(feedback.score());
+            answer.setFeedback(feedback.feedback());
+            changed.add(answer);
+        }
+        if (!changed.isEmpty()) {
+            answerRepository.saveAll(changed);
+        }
+    }
+
+    /** Đọc context đã lưu khi mở phiên; hỏng/thiếu thì dùng context tối thiểu, không chặn báo cáo. */
+    private InterviewContext readContext(InterviewSession session) {
+        if (isPresent(session.getContextJson())) {
+            try {
+                return objectMapper.readValue(session.getContextJson(), InterviewContext.class);
+            } catch (Exception e) {
+                log.warn("Không đọc được context của phiên {}: {}", session.getId(), e.getMessage());
+            }
+        }
+        return interviewContextService.fallback(session.getQuestionCount());
+    }
+
+    private static boolean isConversational(InterviewMode mode) {
+        return mode == InterviewMode.AVATAR || mode == InterviewMode.AI_LIVE;
     }
 
     /**
@@ -439,8 +595,8 @@ public class MockInterviewServiceImpl implements MockInterviewService {
         if (session.getStatus() != InterviewSessionStatus.COMPLETED) {
             throw new BadRequestException("Phiên chưa kết thúc");
         }
-        if (session.getMode() != InterviewMode.AVATAR) {
-            throw new BadRequestException("Rubric chỉ dùng cho phiên phỏng vấn avatar");
+        if (!isConversational(session.getMode())) {
+            throw new BadRequestException("Rubric chỉ dùng cho phiên phỏng vấn hội thoại");
         }
         InterviewReport existing = reportRepository.findBySession(session).orElse(null);
         if (existing != null && !AvatarReportEvaluator.AUTO_RUBRIC_VERSION.equals(existing.getRubricVersion())) {

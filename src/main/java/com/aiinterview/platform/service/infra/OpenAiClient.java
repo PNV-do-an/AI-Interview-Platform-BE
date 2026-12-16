@@ -52,7 +52,6 @@ public class OpenAiClient {
      * thì {@code AiResponse.usage == null} (tầng trên fail-closed), không ném lỗi riêng.</p>
      */
     public AiResponse complete(AiCompletionRequest req) {
-        assertApiKeyConfigured();
         if (req == null || req.getUserPrompt() == null) {
             throw new AIServiceException("Prompt rỗng, không thể gọi AI");
         }
@@ -67,16 +66,28 @@ public class OpenAiClient {
         }
         boolean gemini = "gemini".equalsIgnoreCase(provider);
 
+        // GEMINI_API_KEY là key riêng cho Gemini; khi provider Gemini mà key chung trống
+        // (ví dụ deployment chỉ có key Google) thì dùng nó thay vì gửi header rỗng.
+        String apiKey = aiConfig.getApiKey();
+        if (gemini && (apiKey == null || apiKey.isBlank())) {
+            apiKey = aiConfig.getLiveApiKey();
+        }
+        if (apiKey == null || apiKey.isBlank()) {
+            throw new AIServiceException(gemini
+                    ? "Chưa cấu hình GEMINI_API_KEY cho Gemini"
+                    : "Chưa cấu hình OPENAI_API_KEY");
+        }
+
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         HttpEntity<Map<String, Object>> entity;
         String url;
         if (gemini) {
-            headers.set("x-goog-api-key", aiConfig.getApiKey());
+            headers.set("x-goog-api-key", apiKey);
             entity = new HttpEntity<>(buildGeminiBody(req), headers);
             url = aiConfig.getBaseUrl() + "/models/" + model + ":generateContent";
         } else {
-            headers.setBearerAuth(aiConfig.getApiKey());
+            headers.setBearerAuth(apiKey);
             entity = new HttpEntity<>(buildOpenAiBody(req, model), headers);
             url = aiConfig.getBaseUrl() + "/chat/completions";
         }

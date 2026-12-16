@@ -19,4 +19,13 @@ public class AIConfig {
     private String ttsVoice = "alloy";
     private int maxTokens = 4096;
     private double temperature = 0.3;
+
+    // Gemini Live voice interview (mode AI_LIVE). Key riêng vì Live API luôn là Gemini,
+    // kể cả khi provider text đang là OpenAI.
+    private String liveApiKey;
+    private String liveApiBaseUrl = "https://generativelanguage.googleapis.com";
+    private String liveModel = "gemini-4-live";
+    private String liveVoice = "Aoede";
+    private int liveMaxMinutes = 15;
+    private int liveTokenTtlMinutes = 30;
 }

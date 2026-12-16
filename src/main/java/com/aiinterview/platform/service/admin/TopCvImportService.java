@@ -10,6 +10,12 @@ public interface TopCvImportService {
     TopCvImportResult importJob(String url);
 
     /**
+     * Bóc tách JD từ HTML của trang chi tiết do admin lưu từ trình duyệt.
+     * Dùng khi TopCV/ITviec chặn truy cập tự động (Cloudflare 403).
+     */
+    TopCvImportResult importJobHtml(String url, String html);
+
+    /**
      * Cào nhiều JD trong một lần: nhận danh sách URL bài đăng, hoặc một URL trang
      * danh sách/tìm kiếm TopCV để tự phát hiện các bài đăng bên trong.
      */

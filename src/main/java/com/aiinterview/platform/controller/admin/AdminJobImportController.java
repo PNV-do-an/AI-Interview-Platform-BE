@@ -2,6 +2,7 @@ package com.aiinterview.platform.controller.admin;
 
 import com.aiinterview.platform.common.response.ApiResponse;
 import com.aiinterview.platform.model.dto.request.TopCvBatchImportRequest;
+import com.aiinterview.platform.model.dto.request.TopCvHtmlImportRequest;
 import com.aiinterview.platform.model.dto.request.TopCvImportRequest;
 import com.aiinterview.platform.model.dto.response.TopCvBatchImportResult;
 import com.aiinterview.platform.model.dto.response.TopCvImportResult;
@@ -35,6 +36,21 @@ public class AdminJobImportController {
         TopCvImportResult result = topCvImportService.importJob(request.getUrl());
         return ResponseEntity.ok(ApiResponse.success(
                 "Đã lấy và đăng JD \"" + result.getTitle() + "\" từ TopCV", result));
+    }
+
+    /**
+     * POST /api/v1/admin/jobs/import/html
+     * Body: {"url":"https://www.topcv.vn/viec-lam/...","html":"<!DOCTYPE html>..."}.
+     * Dùng khi TopCV/ITviec chặn bot: admin mở trang chi tiết bằng trình duyệt rồi dán HTML
+     * (Ctrl+U hoặc file đã lưu); BE bóc tách và đăng JD như luồng URL.
+     */
+    @PostMapping("/html")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<TopCvImportResult>> importTopCvHtml(
+            @Valid @RequestBody TopCvHtmlImportRequest request) {
+        TopCvImportResult result = topCvImportService.importJobHtml(request.getUrl(), request.getHtml());
+        return ResponseEntity.ok(ApiResponse.success(
+                "Đã lấy và đăng JD \"" + result.getTitle() + "\" từ HTML", result));
     }
 
     /**

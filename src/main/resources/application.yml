@@ -23,6 +23,9 @@ spring:
   flyway:
     enabled: true
     repair-on-startup: ${FLYWAY_REPAIR_ON_STARTUP:false}
+    # DB dev đã áp các migration dạng ngày (V2026...) trước khi có V17..Vnn tuần tự;
+    # bật out-of-order ở dev để áp được migration tuần tự nằm sau. Production để false.
+    out-of-order: ${FLYWAY_OUT_OF_ORDER:false}
     # DB dev hiện có schema do ddl-auto dựng sẵn đủ cho V1..V10, nên baseline ở 10 để flyway không
     # chạy lại chúng trên schema đã tồn tại, rồi áp V11 + V12. DB trắng thì baseline không kích hoạt.
     # FlywayConfig chuẩn bị sẵn flyway_schema_history bằng DDL thường trước khi baseline, vì một số
@@ -137,6 +140,14 @@ ai:
   tts-voice: alloy
   max-tokens: 4096
   temperature: 0.3
+  # Gemini Live cho mode AI_LIVE. Key tách riêng vì Live API luôn chạy trên Gemini,
+  # kể cả khi AI_PROVIDER của phần text là openai.
+  live-api-key: ${GEMINI_API_KEY:}
+  live-api-base-url: ${AI_LIVE_API_BASE_URL:https://generativelanguage.googleapis.com}
+  live-model: ${AI_LIVE_MODEL:gemini-4-live}
+  live-voice: ${AI_LIVE_VOICE:Aoede}
+  live-max-minutes: ${AI_LIVE_MAX_MINUTES:15}
+  live-token-ttl-minutes: ${AI_LIVE_TOKEN_TTL_MINUTES:30}
   # AI credit metering (M2a). Default trong AiCreditProperties vẫn dùng được khi thiếu block này.
   credit:
     monthly-grant-credits: ${AI_CREDIT_MONTHLY_GRANT:20}
