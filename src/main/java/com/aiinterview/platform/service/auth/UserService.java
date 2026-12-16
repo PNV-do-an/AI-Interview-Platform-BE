@@ -1,6 +1,7 @@
 package com.aiinterview.platform.service.auth;
 
 import com.aiinterview.platform.model.dto.request.ChangePasswordRequest;
+import com.aiinterview.platform.model.dto.request.StaffProfileUpdateRequest;
 import com.aiinterview.platform.model.entity.User;
 import org.springframework.security.core.userdetails.UserDetailsService;
 
@@ -23,4 +24,7 @@ public interface UserService extends UserDetailsService {
 
     /** Xóa ảnh; màn tài khoản quay lại hiển thị chữ viết tắt từ họ tên. */
     void clearAvatar(String email);
+
+    /** Updates only the authenticated staff member's editable profile fields. */
+    User updateStaffProfile(String email, StaffProfileUpdateRequest request);
 }

@@ -3,6 +3,7 @@ package com.aiinterview.platform.service.auth.impl;
 import com.aiinterview.platform.common.exception.BadRequestException;
 import com.aiinterview.platform.common.exception.InvalidAccountException;
 import com.aiinterview.platform.model.dto.request.ChangePasswordRequest;
+import com.aiinterview.platform.model.dto.request.StaffProfileUpdateRequest;
 import com.aiinterview.platform.model.entity.User;
 import com.aiinterview.platform.model.repository.UserRepository;
 import com.aiinterview.platform.service.auth.UserService;
@@ -82,6 +83,19 @@ public class UserServiceImpl implements UserService {
         User user = findByEmail(email);
         user.setAvatar(null);
         userRepository.save(user);
+    }
+
+    @Override
+    @Transactional
+    public User updateStaffProfile(String email, StaffProfileUpdateRequest request) {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new InvalidAccountException("User not found with email: " + email));
+        user.setFullName(request.getFullName().trim());
+        if (request.isPhoneProvided()) {
+            String phone = request.getPhone();
+            user.setPhone(phone == null || phone.isBlank() ? null : phone.trim());
+        }
+        return userRepository.save(user);
     }
 
     /**

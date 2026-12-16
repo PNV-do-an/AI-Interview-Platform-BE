@@ -3,6 +3,8 @@ package com.aiinterview.platform.controller.user;
 import com.aiinterview.platform.common.response.ApiResponse;
 import com.aiinterview.platform.model.dto.request.AvatarUpdateRequest;
 import com.aiinterview.platform.model.dto.request.ChangePasswordRequest;
+import com.aiinterview.platform.model.dto.request.StaffProfileUpdateRequest;
+import com.aiinterview.platform.model.dto.response.StaffProfileResponse;
 import com.aiinterview.platform.model.dto.response.ProfileResponse;
 import com.aiinterview.platform.model.dto.response.UserSessionResponse;
 import com.aiinterview.platform.model.entity.User;
@@ -38,6 +40,7 @@ public class ProfileController {
     }
 
     @GetMapping("/profile")
+    @PreAuthorize("isAuthenticated()")
     public ProfileResponse profile(Authentication authentication) {
         User user = userService.findByEmail(authentication.getName());
         return new ProfileResponse(
@@ -47,6 +50,15 @@ public class ProfileController {
                 user.getLoginAttempts(),
                 user.getRole().name()
         );
+    }
+
+    @PutMapping("/profile")
+    @PreAuthorize("hasRole('STAFF')")
+    public StaffProfileResponse updateStaffProfile(
+            Authentication authentication,
+            @Valid @RequestBody StaffProfileUpdateRequest request) {
+        User user = userService.updateStaffProfile(authentication.getName(), request);
+        return new StaffProfileResponse(user.getEmail(), user.getFullName(), user.getPhone(), user.getRole().name());
     }
 
     /** POST /api/user/change-password — works for every role; revokes all sessions on success. */
