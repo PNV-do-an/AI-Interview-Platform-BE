@@ -241,6 +241,11 @@ public class GlobalExceptionHandler {
         }
         details.put("attempts", ex.getAttempts());
         details.put("retryable", ex.isRetryable());
+        if (ex.getProvider() != null) details.put("provider", ex.getProvider());
+        if (ex.getModel() != null) details.put("model", ex.getModel());
+        if (ex.getProviderStatus() != null) details.put("providerStatus", ex.getProviderStatus());
+        if (ex.getProviderErrorCode() != null) details.put("providerErrorCode", ex.getProviderErrorCode());
+        if (ex.getProviderErrorType() != null) details.put("providerErrorType", ex.getProviderErrorType());
         if (ex.getCauseCode() != null) {
             details.put("causeCode", ex.getCauseCode());
         }
