@@ -51,9 +51,9 @@ services:
       - key: AI_BASE_URL
         value: "https://generativelanguage.googleapis.com/v1beta"
       - key: AI_MODEL
-        value: "gemini-flash-lite-latest"
+        value: "gemini-3.1-flash-lite"
       - key: AI_EVAL_MODEL
-        value: "gemini-flash-lite-latest"
+        value: "gemini-3.1-flash-lite"
       - key: GEMINI_API_KEY
         sync: false
       # payOS: return/cancel phải trỏ về BACKEND public, không được là localhost.
