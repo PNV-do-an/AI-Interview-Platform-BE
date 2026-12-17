@@ -37,7 +37,7 @@ class RubricPersistenceTest {
         try (var connection = java.sql.DriverManager.getConnection("jdbc:h2:mem:rubric_seed;MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")) {
             var populator = new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator();
             populator.setSqlScriptEncoding("UTF-8");
-            populator.addScript(new org.springframework.core.io.ClassPathResource("db/migration/V2026121301__rubric_revisions.sql"));
+            populator.addScript(new org.springframework.core.io.ClassPathResource("db/migration/V23__rubric_revisions.sql"));
             populator.populate(connection);
             var mapper = new ObjectMapper().findAndRegisterModules();
             try (var statement = connection.createStatement(); var rows = statement.executeQuery("SELECT snapshot FROM rubric_revision")) {
