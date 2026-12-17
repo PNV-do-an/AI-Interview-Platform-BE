@@ -228,7 +228,8 @@ public class AdminSettingsServiceImpl implements AdminSettingsService {
         PoolStats pool = poolStats();
 
         return AiHealthResponse.builder()
-                .providerConfigured(!isBlank(aiConfig.getApiKey()))
+                .providerConfigured(!isBlank("gemini".equalsIgnoreCase(aiConfig.getProvider())
+                        ? aiConfig.getLiveApiKey() : aiConfig.getApiKey()))
                 .provider(aiConfig.getProvider())
                 .model(aiConfig.getModel())
                 .evaluatorModel(aiRuntimeSettings.evaluatorModel())

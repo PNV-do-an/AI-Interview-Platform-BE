@@ -57,12 +57,47 @@ class OpenAiClientUsageParseTest {
         server.verify();
     }
 
+    @Test
+    void geminiRequestPrefersDedicatedKeyOverSharedOpenAiKey() {
+        AIConfig config = new AIConfig();
+        config.setApiKey("legacy-key");
+        config.setLiveApiKey("gemini-key");
+        config.setBaseUrl("https://generativelanguage.googleapis.com/v1beta");
+        var geminiClient = new OpenAiClient(config, new ObjectMapper());
+        var rest = (org.springframework.web.client.RestTemplate) org.springframework.test.util.ReflectionTestUtils
+                .getField(geminiClient, "restTemplate");
+        var server = org.springframework.test.web.client.MockRestServiceServer.bindTo(rest).build();
+        server.expect(org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo(
+                        "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.header("x-goog-api-key", "gemini-key"))
+                .andRespond(org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess(
+                        "{\"candidates\":[{\"finishReason\":\"STOP\"}]}", org.springframework.http.MediaType.APPLICATION_JSON));
+
+        geminiClient.complete(com.aiinterview.platform.service.ai.credit.model.AiCompletionRequest.builder()
+                .provider("gemini").model("gemini-flash-lite-latest").userPrompt("hello").build());
+        server.verify();
+    }
+
     @BeforeEach
     void setUp() {
         AIConfig config = new AIConfig();
         config.setProvider("openai");
         config.setApiKey("test-key");
+        config.setLiveApiKey("test-key");
         client = new OpenAiClient(config, new ObjectMapper());
+    }
+
+    @Test
+    void geminiDeploymentRejectsOpenAiFeatureBeforeHttpRequest() {
+        AIConfig config = new AIConfig();
+        config.setProvider("gemini");
+        config.setLiveApiKey("gemini-key");
+        var geminiClient = new OpenAiClient(config, new ObjectMapper());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> geminiClient.complete(
+                com.aiinterview.platform.service.ai.credit.model.AiCompletionRequest.builder()
+                        .provider("openai").model("gpt-4o-mini").userPrompt("hello").build()))
+                .hasMessageContaining("chưa được cấu hình cho Gemini");
     }
 
     @Test
