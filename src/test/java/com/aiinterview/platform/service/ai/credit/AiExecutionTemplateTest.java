@@ -105,8 +105,10 @@ class AiExecutionTemplateTest {
         usageLogs = new ArrayList<>();
         periodRef = new AtomicReference<>();
 
+        aiConfig = new AIConfig();
+        aiConfig.setModel("gpt-4o-mini");
         featureConfigRepository = mock(AiFeatureConfigRepository.class);
-        featureConfigService = new AiFeatureConfigService(featureConfigRepository);
+        featureConfigService = new AiFeatureConfigService(featureConfigRepository, aiConfig);
 
         AiPriceRepository priceRepository = mock(AiPriceRepository.class);
         AiPricingService pricingService =
@@ -128,8 +130,6 @@ class AiExecutionTemplateTest {
         aiRuntimeSettings = mock(AiRuntimeSettings.class);
         when(aiRuntimeSettings.promptConfig()).thenReturn("");
         when(aiRuntimeSettings.evaluatorModel()).thenReturn("SMART_EVALUATOR_V2_5");
-        aiConfig = new AIConfig();
-        aiConfig.setModel("gpt-4o-mini");
         handler = new CvHandler(new AiResponseValidator(new ObjectMapper()));
         AiResponseValidator validator = new AiResponseValidator(new ObjectMapper());
         scanCvTextHandler = new ScanCvTextHandler(validator);

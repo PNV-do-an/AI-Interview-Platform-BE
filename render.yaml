@@ -44,9 +44,17 @@ services:
         value: "Ov23liAxCHIj9EZrkmMk"
       - key: GITHUB_CLIENT_SECRET
         sync: false
-      # OpenAiClient doc ai.api-key = ${OPENAI_API_KEY:} trong application.yml.
-      # sync: false = Render hoi gia tri trong dashboard, khong commit key vao repo.
-      - key: OPENAI_API_KEY
+      # Gemini is the only AI provider on staging. Set a rotated key in Render;
+      # sync: false prompts for the secret without committing it to the repo.
+      - key: AI_PROVIDER
+        value: "gemini"
+      - key: AI_BASE_URL
+        value: "https://generativelanguage.googleapis.com/v1beta"
+      - key: AI_MODEL
+        value: "gemini-flash-lite-latest"
+      - key: AI_EVAL_MODEL
+        value: "gemini-flash-lite-latest"
+      - key: GEMINI_API_KEY
         sync: false
       # payOS: return/cancel phải trỏ về BACKEND public, không được là localhost.
       # App tự fallback về RENDER_EXTERNAL_URL nếu các biến dưới bị thiếu.

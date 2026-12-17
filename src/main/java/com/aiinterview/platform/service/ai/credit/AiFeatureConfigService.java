@@ -1,6 +1,7 @@
 package com.aiinterview.platform.service.ai.credit;
 
 import com.aiinterview.platform.common.exception.AiFeatureDisabledException;
+import com.aiinterview.platform.config.AIConfig;
 import com.aiinterview.platform.model.entity.AiFeatureConfig;
 import com.aiinterview.platform.model.repository.AiFeatureConfigRepository;
 import lombok.RequiredArgsConstructor;
@@ -11,6 +12,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -32,7 +34,14 @@ public class AiFeatureConfigService {
     public static final String MODE_SHADOW = "SHADOW";
     public static final String MODE_ENFORCE = "ENFORCE";
 
+    private static final Set<String> GEMINI_SEEDED_FEATURES = Set.of(
+            "SCAN_CV_UPLOAD", "SCAN_CV_TEXT", "EXTRACT_JD_SKILLS",
+            "STUDY_GENERATE_QUESTIONS", "STUDY_EVAL_ANSWER",
+            "AI_INTERVIEW_QUESTION", "AI_INTERVIEW_EVALUATE",
+            "AI_INTERVIEW_TRANSCRIBE");
+
     private final AiFeatureConfigRepository featureConfigRepository;
+    private final AIConfig aiConfig;
 
     private final ConcurrentHashMap<String, CachedConfig> cache = new ConcurrentHashMap<>();
 
@@ -54,8 +63,54 @@ public class AiFeatureConfigService {
                     log.error("ai.feature_config.missing featureCode={}", featureCode);
                     return AiFeatureDisabledException.notConfigured(featureCode);
                 });
+        config = resolveGeminiConfig(config);
         cache.put(featureCode, new CachedConfig(config, Instant.now()));
         return config;
+    }
+
+    /**
+     * The original feature seeds hardcode OpenAI. On a Gemini deployment, the
+     * deployment model is the only model used. Seeded text features use their
+     * existing fixed-request prices rather than invented Gemini token rates.
+     * Never mutate the JPA entity or silently change a custom metered price.
+     */
+    private AiFeatureConfig resolveGeminiConfig(AiFeatureConfig config) {
+        String feature = config.getFeatureCode();
+        if (!"gemini".equalsIgnoreCase(aiConfig.getProvider())
+                || aiConfig.getModel() == null || aiConfig.getModel().isBlank()) {
+            return config;
+        }
+        boolean originalSeed = GEMINI_SEEDED_FEATURES.contains(feature)
+                && "openai".equalsIgnoreCase(config.getProvider())
+                && ("AI_INTERVIEW_TRANSCRIBE".equals(feature)
+                    ? "whisper-1".equals(config.getModel()) && "FIXED".equalsIgnoreCase(config.getBillingType())
+                    : "gpt-4o-mini".equals(config.getModel()) && "METERED".equalsIgnoreCase(config.getBillingType()))
+                && ("FIXED:" + feature).equals(config.getPriceKey());
+        boolean configuredGemini = "gemini".equalsIgnoreCase(config.getProvider());
+        if (!originalSeed && !configuredGemini) {
+            return config; // complete() rejects non-Gemini providers in Gemini-only mode.
+        }
+        if (configuredGemini && aiConfig.getModel().equals(config.getModel())) {
+            return config;
+        }
+        log.info("ai.feature_config.gemini_model featureCode={} model={}", feature, aiConfig.getModel());
+        return AiFeatureConfig.builder()
+                .featureCode(feature)
+                .provider("gemini")
+                .model(aiConfig.getModel())
+                .systemPrompt(config.getSystemPrompt())
+                .maxOutputTokens(config.getMaxOutputTokens())
+                .maxInputTokens(config.getMaxInputTokens())
+                .maxAttempts(config.getMaxAttempts())
+                .temperature(config.getTemperature())
+                .chargeable(config.isChargeable())
+                .billingMode(config.getBillingMode())
+                .billingType(originalSeed ? "FIXED" : config.getBillingType())
+                .enabled(config.isEnabled())
+                .priceKey(config.getPriceKey())
+                .configVersion(config.getConfigVersion())
+                .updatedAt(config.getUpdatedAt())
+                .build();
     }
 
     /** Feature có tính credit cho người dùng hay không (admin/batch thường là false). */

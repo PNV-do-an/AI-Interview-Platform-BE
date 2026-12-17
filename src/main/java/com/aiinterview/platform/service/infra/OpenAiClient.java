@@ -64,14 +64,12 @@ public class OpenAiClient {
         if (!"openai".equalsIgnoreCase(provider) && !"gemini".equalsIgnoreCase(provider)) {
             throw new AIServiceException("Unsupported AI provider: " + provider);
         }
+        if ("gemini".equalsIgnoreCase(aiConfig.getProvider()) && !"gemini".equalsIgnoreCase(provider)) {
+            throw new AIServiceException("Tính năng AI chưa được cấu hình cho Gemini: " + provider);
+        }
         boolean gemini = "gemini".equalsIgnoreCase(provider);
 
-        // GEMINI_API_KEY là key riêng cho Gemini; khi provider Gemini mà key chung trống
-        // (ví dụ deployment chỉ có key Google) thì dùng nó thay vì gửi header rỗng.
-        String apiKey = aiConfig.getApiKey();
-        if (gemini && (apiKey == null || apiKey.isBlank())) {
-            apiKey = aiConfig.getLiveApiKey();
-        }
+        String apiKey = gemini ? aiConfig.getLiveApiKey() : aiConfig.getApiKey();
         if (apiKey == null || apiKey.isBlank()) {
             throw new AIServiceException(gemini
                     ? "Chưa cấu hình GEMINI_API_KEY cho Gemini"
@@ -113,7 +111,8 @@ public class OpenAiClient {
     private AiResponse completeAudio(byte[] audioData, String filename) {
         String text = transcribeAudio(audioData, filename);
         return AiResponse.builder().content(text).provider(aiConfig.getProvider())
-                .model(aiConfig.getWhisperModel()).usage(null).build();
+                .model(isGemini() ? aiConfig.getModel() : aiConfig.getWhisperModel())
+                .usage(null).build();
     }
 
     private Map<String, Object> buildOpenAiBody(AiCompletionRequest req, String model) {
@@ -338,9 +337,11 @@ public class OpenAiClient {
     }
 
     private void assertApiKeyConfigured() {
-        if (aiConfig.getApiKey() == null || aiConfig.getApiKey().isBlank()) {
-            throw new AIServiceException(
-                    "OPENAI_API_KEY chưa được cấu hình. Vui lòng đặt OPENAI_API_KEY trong file .env");
+        String key = isGemini() ? aiConfig.getLiveApiKey() : aiConfig.getApiKey();
+        if (key == null || key.isBlank()) {
+            throw new AIServiceException(isGemini()
+                    ? "GEMINI_API_KEY chưa được cấu hình"
+                    : "OPENAI_API_KEY chưa được cấu hình");
         }
     }
 
@@ -443,7 +444,7 @@ public class OpenAiClient {
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
-        headers.set("x-goog-api-key", aiConfig.getApiKey());
+        headers.set("x-goog-api-key", aiConfig.getLiveApiKey());
 
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
         try {
