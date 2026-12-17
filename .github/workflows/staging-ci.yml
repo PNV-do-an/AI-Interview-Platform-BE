@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [dev, main]
   workflow_dispatch:
+    inputs:
+      deploy_staging:
+        description: Deploy the selected dev revision after tests pass
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -43,7 +48,12 @@ jobs:
   bump-superrepo:
     name: Bump superrepo submodule
     needs: backend-test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    # Keep staging on the old release until its Flyway history is verified at V28.
+    if: >-
+      github.ref == 'refs/heads/dev' &&
+      vars.STAGING_FLYWAY_V28_READY == 'true' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && inputs.deploy_staging))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

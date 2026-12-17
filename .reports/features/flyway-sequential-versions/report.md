@@ -15,14 +15,30 @@ are. The SQL bodies and Flyway checksums are unchanged.
    CLI in batch mode, without --force. It updates only version and script in
    the 11 active history rows. It fails if a required row is missing or a
    destination version is already present.
-4. Validate with the new files before starting the new backend. Expect V28
-   and zero migrations executed. Use FLYWAY_REPAIR_ON_STARTUP=false so startup
-   cannot automatically reconcile history during the release.
+4. Run Flyway validate and info with the new files. Confirm V28 and no pending
+   migrations before running migrate. Confirm migrate executes zero migrations
+   before starting the new backend. Use `FLYWAY_REPAIR_ON_STARTUP=false`
+   during the release to disable automatic history repair.
 5. If validation fails, stop. Restore the backup before returning to the old
    backend. Avoid mixing backend releases across the cutover.
 
 For a new empty database, run the new release normally. The history script
 is for databases already migrated with the old release.
+
+## Staging deployment
+
+Keep the backend repository's Actions variable `STAGING_FLYWAY_V28_READY`
+unset while preparing the database. Staging CI still runs tests on `dev`,
+and the deployment job skips updating the staging repository. Let any
+previously triggered staging deployment finish before stopping the backend
+and following the database steps above.
+
+After verifying V28 and zero migrations executed on staging, set
+`STAGING_FLYWAY_V28_READY` to `true` and run **Staging CI** on `dev` with
+`deploy_staging` enabled to release the current revision. Subsequent pushes
+to `dev` can deploy automatically after tests pass. For a rollback, clear
+the variable, cancel queued or in-progress staging deployments, and stop
+migration runners before restoring the pre-cutover backup.
 
 ## Local rehearsal
 
