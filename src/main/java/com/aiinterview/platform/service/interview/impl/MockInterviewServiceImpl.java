@@ -730,9 +730,15 @@ public class MockInterviewServiceImpl implements MockInterviewService {
     @Override
     @Transactional(readOnly = true)
     public Page<InterviewSessionResponse> getMySessions(User candidate, int page, int size) {
-        return sessionRepository.findByCandidateOrderByCreatedAtDesc(candidate, PageRequest.of(page, size))
-                .map(s -> toResponse(s,
-                        answerRepository.findBySessionOrderByQuestionIndexAsc(s).size()));
+        Page<InterviewSession> sessions = sessionRepository.findByCandidateOrderByCreatedAtDesc(
+                candidate, PageRequest.of(page, size));
+        if (sessions.isEmpty()) return sessions.map(s -> toResponse(s, 0));
+        var counts = answerRepository.countBySessionIds(
+                        sessions.getContent().stream().map(InterviewSession::getId).toList())
+                .stream().collect(java.util.stream.Collectors.toMap(
+                        InterviewAnswerRepository.SessionAnswerCount::getSessionId,
+                        InterviewAnswerRepository.SessionAnswerCount::getAnswerCount));
+        return sessions.map(s -> toResponse(s, counts.getOrDefault(s.getId(), 0L).intValue()));
     }
 
     @Override
