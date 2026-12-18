@@ -2,10 +2,14 @@ package com.aiinterview.platform.controller;
 
 import com.aiinterview.platform.model.entity.Application;
 import com.aiinterview.platform.model.entity.InterviewSlot;
+import com.aiinterview.platform.model.entity.InterviewReport;
+import com.aiinterview.platform.model.entity.InterviewSession;
 import com.aiinterview.platform.model.entity.JobDescription;
 import com.aiinterview.platform.model.entity.User;
 import com.aiinterview.platform.model.enums.ApplicationStatus;
 import com.aiinterview.platform.model.enums.JobStatus;
+import com.aiinterview.platform.model.enums.InterviewMode;
+import com.aiinterview.platform.model.enums.InterviewSessionStatus;
 import com.aiinterview.platform.model.enums.Role;
 import com.aiinterview.platform.model.repository.ApplicationRepository;
 import com.aiinterview.platform.model.repository.InterviewAnswerRepository;
@@ -278,6 +282,43 @@ class AvatarInterviewApiIntegrationTest {
         JsonNode report = read(call(get("/api/v1/mock-interviews/" + id + "/report"), candidate)).path("data");
         assertEquals(AvatarArchetypeEvaluationService.VERSION, report.path("rubricVersion").asText());
         assertTrue(report.path("overallScore").isNull(), "AI lỗi thì report không được tự gán điểm");
+    }
+
+    @Test
+    @DisplayName("GET /my/competencies lấy rubric đã lưu của đúng ứng viên")
+    void testMyCompetencyScoresUseOwnedCompletedReports() throws Exception {
+        persistReport(candidate, 90, 70, 80, 60);
+        persistReport(candidate, 80, 90, 70, 80);
+        persistReport(stranger, 0, 0, 0, 0);
+        User noDataCandidate = save("no-data@example.com", "No Data", Role.ROLE_USER);
+
+        JsonNode scores = read(call(get("/api/v1/mock-interviews/my/competencies"), candidate)).path("data");
+        assertEquals(85, scores.path("chuyenMon").asInt());
+        assertEquals(80, scores.path("duAn").asInt());
+        assertEquals(75, scores.path("tuDuy").asInt());
+        assertEquals(70, scores.path("truyenDat").asInt());
+        assertFalse(scores.has("mucKhop"), "dashboard contract exposes only its four displayed dimensions");
+
+        JsonNode strangerScores = read(call(get("/api/v1/mock-interviews/my/competencies"), stranger)).path("data");
+        assertEquals(0, strangerScores.path("chuyenMon").asInt());
+        assertEquals(0, strangerScores.path("duAn").asInt());
+        assertEquals(0, strangerScores.path("tuDuy").asInt());
+        assertEquals(0, strangerScores.path("truyenDat").asInt());
+
+        JsonNode noDataScores = read(call(get("/api/v1/mock-interviews/my/competencies"), noDataCandidate)).path("data");
+        assertTrue(noDataScores.path("chuyenMon").isNull());
+        assertTrue(noDataScores.path("duAn").isNull());
+        assertTrue(noDataScores.path("tuDuy").isNull());
+        assertTrue(noDataScores.path("truyenDat").isNull());
+    }
+
+    private void persistReport(User owner, int chuyenMon, int duAn, int tuDuy, int truyenDat) {
+        InterviewSession session = sessionRepository.save(InterviewSession.builder()
+                .candidate(owner).mode(InterviewMode.AI_LIVE).status(InterviewSessionStatus.COMPLETED)
+                .completedAt(LocalDateTime.now()).build());
+        reportRepository.save(InterviewReport.builder().session(session).rubricVersion("test")
+                .chuyenMon(chuyenMon).duAn(duAn).tuDuy(tuDuy).truyenDat(truyenDat)
+                .mucKhop(50).overallScore((chuyenMon + duAn + tuDuy + truyenDat + 50) / 5).build());
     }
 
     // ==================== 7–8. evaluation và report ==========

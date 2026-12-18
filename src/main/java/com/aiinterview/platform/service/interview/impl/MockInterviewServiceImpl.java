@@ -10,6 +10,7 @@ import com.aiinterview.platform.model.dto.request.PrepareInterviewRequest;
 import com.aiinterview.platform.model.dto.request.StartInterviewRequest;
 import com.aiinterview.platform.model.dto.request.SubmitAnswerRequest;
 import com.aiinterview.platform.model.dto.response.InterviewAnswerResponse;
+import com.aiinterview.platform.model.dto.response.InterviewCompetencyScoresResponse;
 import com.aiinterview.platform.model.dto.response.InterviewReportResponse;
 import com.aiinterview.platform.model.dto.response.InterviewResultResponse;
 import com.aiinterview.platform.model.dto.response.InterviewRuntimeConfigResponse;
@@ -739,6 +740,12 @@ public class MockInterviewServiceImpl implements MockInterviewService {
                         InterviewAnswerRepository.SessionAnswerCount::getSessionId,
                         InterviewAnswerRepository.SessionAnswerCount::getAnswerCount));
         return sessions.map(s -> toResponse(s, counts.getOrDefault(s.getId(), 0L).intValue()));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public InterviewCompetencyScoresResponse getMyCompetencyScores(User candidate) {
+        return reportRepository.averageCompetenciesForCandidate(candidate.getId());
     }
 
     @Override
