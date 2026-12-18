@@ -68,6 +68,9 @@ public class JobDescription {
 
     private String annualBonus;
 
+    @Column(columnDefinition = "TEXT")
+    private String benefits;
+
     /** Wizard step 4 — AI screening configuration, stored only (no engine behind it yet). */
     private Boolean aiScreeningEnabled;
 

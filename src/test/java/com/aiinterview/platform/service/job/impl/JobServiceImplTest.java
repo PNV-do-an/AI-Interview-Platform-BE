@@ -442,6 +442,29 @@ class JobServiceImplTest {
                 .setAuthentication(new UsernamePasswordAuthenticationToken(user.getEmail(), null));
     }
 
+    @Test
+    void benefitsAndNullableSalarySurviveDraftEditAndDetail() {
+        signIn(employer);
+        JobRequest request = request();
+        request.setExperienceLevel("Fresher");
+        request.setSalaryCurrency("VND");
+        request.setSalaryMin(null);
+        request.setSalaryMax(null);
+        request.setBenefits("Bảo hiểm sức khỏe\nĐào tạo");
+
+        JobDetailResponse created = service.createJob(request);
+        assertThat(created.getBenefits()).isEqualTo(request.getBenefits());
+        assertThat(created.getExperienceLevel()).isEqualTo("Fresher");
+        assertThat(created.getSalaryCurrency()).isEqualTo("VND");
+        assertThat(created.getSalaryMin()).isNull();
+        assertThat(created.getSalaryMax()).isNull();
+
+        JobDescription draft = givenJob(JobStatus.DRAFT);
+        JobDetailResponse edited = service.updateJob(JOB_ID, request);
+        assertThat(edited.getBenefits()).isEqualTo(request.getBenefits());
+        assertThat(draft.getBenefits()).isEqualTo(request.getBenefits());
+    }
+
     private JobDescription givenJob(JobStatus status) {
         JobDescription job = JobDescription.builder()
                 .id(JOB_ID)

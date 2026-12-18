@@ -60,6 +60,9 @@ public class JobRequest {
     @Size(max = 200, message = "Thưởng thường niên tối đa 200 ký tự")
     private String annualBonus;
 
+    @Size(max = 5000, message = "Phúc lợi tối đa 5000 ký tự")
+    private String benefits;
+
     private Boolean aiScreeningEnabled;
 
     private AiScreeningTrack aiScreeningTrack;

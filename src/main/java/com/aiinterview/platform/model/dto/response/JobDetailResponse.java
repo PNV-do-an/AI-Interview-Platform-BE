@@ -39,6 +39,7 @@ public class JobDetailResponse {
     private Long salaryMax;
     private String equityBand;
     private String annualBonus;
+    private String benefits;
     private Boolean aiScreeningEnabled;
     private AiScreeningTrack aiScreeningTrack;
     private Integer aiScreeningPassScore;
@@ -72,6 +73,7 @@ public class JobDetailResponse {
                 .salaryMax(job.getSalaryMax())
                 .equityBand(job.getEquityBand())
                 .annualBonus(job.getAnnualBonus())
+                .benefits(job.getBenefits())
                 .aiScreeningEnabled(job.getAiScreeningEnabled())
                 .aiScreeningTrack(job.getAiScreeningTrack())
                 .aiScreeningPassScore(job.getAiScreeningPassScore())

@@ -408,6 +408,7 @@ public class JobServiceImpl implements JobService {
         job.setSalaryMax(request.getSalaryMax());
         job.setEquityBand(request.getEquityBand());
         job.setAnnualBonus(request.getAnnualBonus());
+        job.setBenefits(request.getBenefits());
         job.setAiScreeningEnabled(request.getAiScreeningEnabled());
         job.setAiScreeningTrack(request.getAiScreeningTrack());
         job.setAiScreeningPassScore(request.getAiScreeningPassScore());
