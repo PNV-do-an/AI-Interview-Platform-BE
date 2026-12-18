@@ -6,6 +6,7 @@ import com.aiinterview.platform.model.dto.request.PrepareInterviewRequest;
 import com.aiinterview.platform.model.dto.request.StartInterviewRequest;
 import com.aiinterview.platform.model.dto.request.SubmitAnswerRequest;
 import com.aiinterview.platform.model.dto.response.InterviewAnswerResponse;
+import com.aiinterview.platform.model.dto.response.InterviewCompetencyScoresResponse;
 import com.aiinterview.platform.model.dto.response.InterviewReportResponse;
 import com.aiinterview.platform.model.dto.response.InterviewResultResponse;
 import com.aiinterview.platform.model.dto.response.InterviewRuntimeConfigResponse;
@@ -70,6 +71,14 @@ public class MockInterviewController {
             @RequestParam(defaultValue = "10") int size) {
         User candidate = SecurityUtils.getCurrentUser(userRepository);
         return ResponseEntity.ok(ApiResponse.success(mockInterviewService.getMySessions(candidate, page, size)));
+    }
+
+    /** GET /api/v1/mock-interviews/my/competencies — rubric averages for the signed-in candidate. */
+    @GetMapping("/my/competencies")
+    @PreAuthorize("hasRole('USER')")
+    public ResponseEntity<ApiResponse<InterviewCompetencyScoresResponse>> getMyCompetencyScores() {
+        User candidate = SecurityUtils.getCurrentUser(userRepository);
+        return ResponseEntity.ok(ApiResponse.success(mockInterviewService.getMyCompetencyScores(candidate)));
     }
 
     /** GET /api/v1/mock-interviews/{id} — session detail + answers */

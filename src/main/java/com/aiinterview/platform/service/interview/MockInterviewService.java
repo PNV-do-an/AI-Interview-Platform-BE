@@ -4,6 +4,7 @@ import com.aiinterview.platform.model.dto.request.InterviewEvaluationRequest;
 import com.aiinterview.platform.model.dto.request.StartInterviewRequest;
 import com.aiinterview.platform.model.dto.request.SubmitAnswerRequest;
 import com.aiinterview.platform.model.dto.response.InterviewAnswerResponse;
+import com.aiinterview.platform.model.dto.response.InterviewCompetencyScoresResponse;
 import com.aiinterview.platform.model.dto.response.InterviewReportResponse;
 import com.aiinterview.platform.model.dto.response.InterviewResultResponse;
 import com.aiinterview.platform.model.dto.response.InterviewRuntimeConfigResponse;
@@ -45,6 +46,8 @@ public interface MockInterviewService {
     InterviewResultResponse getResult(User candidate, Long sessionId);
 
     Page<InterviewSessionResponse> getMySessions(User candidate, int page, int size);
+
+    InterviewCompetencyScoresResponse getMyCompetencyScores(User candidate);
 
     /** Xóa hẳn một phiên luyện của chính ứng viên kèm câu trả lời và báo cáo của nó. */
     void deleteSession(User candidate, Long sessionId);

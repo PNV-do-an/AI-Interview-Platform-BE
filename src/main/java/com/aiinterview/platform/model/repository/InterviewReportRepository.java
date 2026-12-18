@@ -13,6 +13,14 @@ public interface InterviewReportRepository extends JpaRepository<InterviewReport
 
     Optional<InterviewReport> findBySession(InterviewSession session);
 
+    /** Independent averages keep partially scored legacy reports useful without inventing values. */
+    @Query("select new com.aiinterview.platform.model.dto.response.InterviewCompetencyScoresResponse("
+            + "avg(r.chuyenMon), avg(r.duAn), avg(r.tuDuy), avg(r.truyenDat)) "
+            + "from InterviewReport r where r.session.candidate.id = :candidateId "
+            + "and r.session.completedAt is not null")
+    com.aiinterview.platform.model.dto.response.InterviewCompetencyScoresResponse
+            averageCompetenciesForCandidate(@Param("candidateId") Long candidateId);
+
     /**
      * DELETE tập hợp con theo session để xóa phiên không phải đọc từng dòng report lên
      * persistence context; @Modifying là bắt buộc vì đây là @Query kiểu delete.
