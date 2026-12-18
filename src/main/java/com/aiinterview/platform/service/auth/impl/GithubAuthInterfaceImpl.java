@@ -2,8 +2,11 @@ package com.aiinterview.platform.service.auth.impl;
 
 import com.aiinterview.platform.common.exception.InvalidAccountException;
 import com.aiinterview.platform.model.entity.User;
+import com.aiinterview.platform.model.enums.OauthProvider;
+import com.aiinterview.platform.model.repository.UserOauthLinkRepository;
 import com.aiinterview.platform.model.repository.UserRepository;
 import com.aiinterview.platform.service.auth.GithubAuthInterface;
+import com.aiinterview.platform.service.auth.OauthIdentity;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
@@ -17,7 +20,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -28,6 +30,7 @@ public class GithubAuthInterfaceImpl implements GithubAuthInterface {
     private static final String EMAILS_URL = "https://api.github.com/user/emails";
 
     private final UserRepository userRepository;
+    private final UserOauthLinkRepository userOauthLinkRepository;
     private final PasswordEncoder passwordEncoder;
     private final ObjectMapper objectMapper = new ObjectMapper();
     /** Bean từ HttpClientConfig — điểm tiêm để test các nhánh sau lời gọi HTTP. */
@@ -46,6 +49,13 @@ public class GithubAuthInterfaceImpl implements GithubAuthInterface {
 
     @Override
     public User loginWithGithub(String code, String redirectUri, HttpServletRequest request) {
+        OauthIdentity identity = verifyGithubIdentity(code, redirectUri);
+        return OauthLoginSupport.resolveOrCreate(
+                identity, userRepository, userOauthLinkRepository, passwordEncoder);
+    }
+
+    @Override
+    public OauthIdentity verifyGithubIdentity(String code, String redirectUri) {
         if (clientId == null || clientId.isBlank() || clientSecret == null || clientSecret.isBlank()) {
             throw new InvalidAccountException("Đăng nhập GitHub chưa được cấu hình trên hệ thống");
         }
@@ -57,36 +67,19 @@ public class GithubAuthInterfaceImpl implements GithubAuthInterface {
         JsonNode profile = fetchProfile(token);
 
         String login = profile.path("login").asText("");
-        String email = profile.path("email").asText("");
-        if (email.isBlank()) {
-            email = fetchPrimaryEmail(token);
-        }
+        // /user.email is a public profile preference, not proof that the address is verified.
+        // Only /user/emails exposes the verified bit needed for safe account matching.
+        String email = fetchPrimaryEmail(token);
         if (email.isBlank()) {
             throw new InvalidAccountException("GitHub tài khoản chưa có email đã xác minh");
         }
 
-        final String finalEmail = email;
-        User user = userRepository.findByEmail(finalEmail).orElseGet(() -> {
-            String name = profile.path("name").asText("");
-            if (name.isBlank()) {
-                name = login.isBlank() ? finalEmail.substring(0, finalEmail.indexOf('@')) : login;
-            }
-            User created = User.builder()
-                    .email(finalEmail)
-                    .fullName(name)
-                    .password(passwordEncoder.encode(UUID.randomUUID().toString()))
-                    .enabled(true)
-                    .build();
-            return userRepository.save(created);
-        });
-
-        if (user.getDeletedAt() != null) {
-            throw new InvalidAccountException("Tài khoản không tồn tại hoặc đã bị xóa");
-        }
-        if (user.isLocked()) {
-            throw new InvalidAccountException("Tài khoản của bạn đã bị khóa bởi quản trị viên. Vui lòng liên hệ hỗ trợ.");
-        }
-        return user;
+        return new OauthIdentity(
+                OauthProvider.GITHUB,
+                profile.path("id").asText(""),
+                email,
+                login,
+                profile.path("name").asText(""));
     }
 
     private String exchangeCodeForToken(String code, String redirectUri) {

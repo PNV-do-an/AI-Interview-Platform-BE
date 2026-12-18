@@ -50,6 +50,7 @@ public class UserServiceImpl implements UserService {
         }
         validateNewPassword(request.getNewPassword());
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
+        user.setPasswordSet(true);
         // Thu hồi mọi phiên: claim "tv" trong access lẫn refresh token cũ lệch với cột này nên
         // JwtFilter từ chối ngay, đồng thời các dòng user_session thành revoked để màn thiết bị
         // và đường /refresh cùng nhìn thấy một trạng thái.

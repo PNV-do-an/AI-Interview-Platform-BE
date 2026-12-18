@@ -121,6 +121,8 @@ public class LoginInterfaceImpl implements LoginInterface {
         loginAttemptRepository.save(new LoginAttempt(email, ipClient, true));
         user.setLoginAttempts(0);
         user.setLockUntil(null);
+        // Đăng nhập lại thành công = tự mở khóa tài khoản do chính chủ tạm khóa trong /account.
+        user.setDeactivatedAt(null);
         userRepository.save(user);
 
         String sessionId = userSessionService.start(user, request);

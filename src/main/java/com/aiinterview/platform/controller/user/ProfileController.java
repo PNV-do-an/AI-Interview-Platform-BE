@@ -38,6 +38,7 @@ public class ProfileController {
     }
 
     @GetMapping("/profile")
+    @PreAuthorize("isAuthenticated()")
     public ProfileResponse profile(Authentication authentication) {
         User user = userService.findByEmail(authentication.getName());
         return new ProfileResponse(
@@ -45,7 +46,11 @@ public class ProfileController {
                 user.getFullName(),
                 user.getPhone(),
                 user.getLoginAttempts(),
-                user.getRole().name()
+                user.getRole().name(),
+                user.getAvatar(),
+                user.isEnabled() && user.getVerificationToken() == null,
+                user.isTotpEnabled(),
+                user.isPasswordSet()
         );
     }
 

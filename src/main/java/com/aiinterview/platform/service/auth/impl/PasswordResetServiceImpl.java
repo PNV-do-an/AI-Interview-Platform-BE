@@ -123,6 +123,7 @@ public class PasswordResetServiceImpl implements PasswordResetService {
         }
 
         user.setPassword(passwordEncoder.encode(newPassword));
+        user.setPasswordSet(true);
         if (signOutEverywhere) {
             user.setTokenVersion(user.getTokenVersion() + 1);
         }
