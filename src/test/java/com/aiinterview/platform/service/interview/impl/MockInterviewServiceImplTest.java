@@ -9,6 +9,7 @@ import com.aiinterview.platform.model.dto.response.InterviewSeedPlanResponse;
 import com.aiinterview.platform.model.dto.response.InterviewSessionResponse;
 import com.aiinterview.platform.model.dto.response.QuizQuestionResponse;
 import com.aiinterview.platform.model.entity.InterviewSession;
+import com.aiinterview.platform.model.repository.InterviewAnswerRepository;
 import com.aiinterview.platform.model.entity.JobDescription;
 import com.aiinterview.platform.model.entity.User;
 import com.aiinterview.platform.model.entity.UserCv;
@@ -31,6 +32,8 @@ import com.aiinterview.platform.service.interview.InterviewSeedService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.mockito.ArgumentCaptor;
 import org.springframework.transaction.PlatformTransactionManager;
 
@@ -82,6 +85,28 @@ class MockInterviewServiceImplTest {
         when(aiRuntimeSettings.defaultQuestionCount()).thenReturn(5);
         when(aiRuntimeSettings.maxAnswerSeconds()).thenReturn(180);
         when(aiRuntimeSettings.isSttEnabled()).thenReturn(true);
+    }
+
+    @Test
+    void listsSessionsWithOneGroupedCountAndZeroForUnansweredSessions() {
+        User candidate = User.builder().id(USER_ID).build();
+        InterviewSession first = InterviewSession.builder().id(11L).candidate(candidate).build();
+        InterviewSession second = InterviewSession.builder().id(12L).candidate(candidate).build();
+        when(sessionRepository.findByCandidateOrderByCreatedAtDesc(eq(candidate), any()))
+                .thenReturn(new PageImpl<>(List.of(first, second), PageRequest.of(0, 10), 2));
+        InterviewAnswerRepository.SessionAnswerCount count =
+                mock(InterviewAnswerRepository.SessionAnswerCount.class);
+        when(count.getSessionId()).thenReturn(11L);
+        when(count.getAnswerCount()).thenReturn(3L);
+        when(answerRepository.countBySessionIds(List.of(11L, 12L))).thenReturn(List.of(count));
+
+        var result = service.getMySessions(candidate, 0, 10);
+
+        assertThat(result.getContent()).extracting(InterviewSessionResponse::getAnsweredCount)
+                .containsExactly(3, 0);
+        assertThat(result.getTotalElements()).isEqualTo(2);
+        verify(answerRepository).countBySessionIds(List.of(11L, 12L));
+        verify(answerRepository, never()).findBySessionOrderByQuestionIndexAsc(any());
     }
 
     @Test
