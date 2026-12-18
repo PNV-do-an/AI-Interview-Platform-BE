@@ -2,6 +2,9 @@ package com.aiinterview.platform.service.auth.impl;
 
 import com.aiinterview.platform.common.exception.InvalidAccountException;
 import com.aiinterview.platform.model.entity.User;
+import com.aiinterview.platform.model.entity.UserOauthLink;
+import com.aiinterview.platform.model.enums.OauthProvider;
+import com.aiinterview.platform.model.repository.UserOauthLinkRepository;
 import com.aiinterview.platform.model.repository.UserRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
@@ -50,6 +53,8 @@ class GoogleAuthInterfaceImplTest {
     @Mock
     private UserRepository userRepository;
     @Mock
+    private UserOauthLinkRepository userOauthLinkRepository;
+    @Mock
     private PasswordEncoder passwordEncoder;
 
     private StubHttpClient http;
@@ -59,7 +64,7 @@ class GoogleAuthInterfaceImplTest {
     @BeforeEach
     void setUp() {
         http = new StubHttpClient();
-        service = new GoogleAuthInterfaceImpl(userRepository, passwordEncoder, http);
+        service = new GoogleAuthInterfaceImpl(userRepository, userOauthLinkRepository, passwordEncoder, http);
         ReflectionTestUtils.setField(service, "clientId", CLIENT_ID);
         httpRequest = mock(HttpServletRequest.class);
     }
@@ -314,6 +319,89 @@ class GoogleAuthInterfaceImplTest {
                 .endsWith("the-id-token");
     }
 
+    @Test
+    @DisplayName("User tao tu Google chua co mat khau that va duoc ghi lien ket theo sub")
+    void loginWithGoogle_newUser_getsUnsetPasswordAndLink() {
+        // Arrange
+        http.enqueue(200, claims(CLIENT_ID, ISSUER, future(), EMAIL, true, "Nguyen Van A"));
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.empty());
+        when(passwordEncoder.encode(anyString())).thenReturn("encoded-random");
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> {
+            User arg = invocation.getArgument(0);
+            arg.setId(12L);
+            return arg;
+        });
+
+        // Act
+        service.loginWithGoogle("id-token", httpRequest);
+
+        // Assert
+        ArgumentCaptor<UserOauthLink> link = ArgumentCaptor.forClass(UserOauthLink.class);
+        verify(userOauthLinkRepository).save(link.capture());
+        assertThat(link.getValue().getUserId()).isEqualTo(12L);
+        assertThat(link.getValue().getProvider()).isEqualTo(OauthProvider.GOOGLE);
+        assertThat(link.getValue().getProviderUserId()).isEqualTo("google-sub-1");
+        assertThat(link.getValue().getProviderEmail()).isEqualTo(EMAIL);
+        ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).save(saved.capture());
+        assertThat(saved.getValue().isPasswordSet()).isFalse();
+    }
+
+    @Test
+    @DisplayName("User da huy lien ket Google thi khong dang nhap bang Google duoc")
+    void loginWithGoogle_unlinkedFlag_blocksLogin() {
+        // Arrange
+        http.enqueue(200, claims(CLIENT_ID, ISSUER, future(), EMAIL, true, "X"));
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(
+                User.builder().id(3L).email(EMAIL).fullName("X").enabled(true).googleUnlinked(true).build()));
+
+        // Act & Assert
+        assertThatThrownBy(() -> service.loginWithGoogle("id-token", httpRequest))
+                .isInstanceOf(InvalidAccountException.class)
+                .hasMessageContaining("Bạn đã hủy liên kết Google");
+
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    @DisplayName("Dang nhap thanh cong sau tam khoa se xoa deactivatedAt")
+    void loginWithGoogle_deactivatedUser_isReactivated() {
+        // Arrange
+        User user = User.builder().id(3L).email(EMAIL).fullName("X").enabled(true)
+                .deactivatedAt(LocalDateTime.now()).build();
+        http.enqueue(200, claims(CLIENT_ID, ISSUER, future(), EMAIL, true, "X"));
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(user));
+
+        // Act
+        User result = service.loginWithGoogle("id-token", httpRequest);
+
+        // Assert
+        assertThat(result).isSameAs(user);
+        assertThat(user.getDeactivatedAt()).isNull();
+        verify(userRepository).save(user);
+    }
+
+    @Test
+    @DisplayName("Da co lien ket theo provider id thi di thang theo lien ket, khong tim theo email")
+    void loginWithGoogle_existingLink_winsOverEmail() {
+        // Arrange
+        User user = User.builder().id(9L).email(EMAIL).fullName("X").enabled(true).build();
+        http.enqueue(200, claims(CLIENT_ID, ISSUER, future(), EMAIL, true, "X"));
+        when(userOauthLinkRepository.findByProviderAndProviderUserId(OauthProvider.GOOGLE, "google-sub-1"))
+                .thenReturn(Optional.of(UserOauthLink.builder()
+                        .id(1L).userId(9L).provider(OauthProvider.GOOGLE)
+                        .providerUserId("google-sub-1").linkedAt(LocalDateTime.now()).build()));
+        when(userRepository.findById(9L)).thenReturn(Optional.of(user));
+
+        // Act
+        User result = service.loginWithGoogle("id-token", httpRequest);
+
+        // Assert
+        assertThat(result).isSameAs(user);
+        verify(userRepository, never()).findByEmail(anyString());
+        verify(userRepository, never()).save(any(User.class));
+    }
+
     private static long future() {
         return Instant.now().getEpochSecond() + 3600;
     }
@@ -321,6 +409,7 @@ class GoogleAuthInterfaceImplTest {
     private static String claims(String aud, String issuer, long exp, String email,
                                  boolean verified, String name) {
         return "{\"aud\":\"" + aud + "\",\"iss\":\"" + issuer + "\",\"exp\":" + exp
+                + ",\"sub\":\"google-sub-1\""
                 + ",\"email\":\"" + email + "\",\"email_verified\":" + verified
                 + ",\"name\":\"" + name + "\"}";
     }

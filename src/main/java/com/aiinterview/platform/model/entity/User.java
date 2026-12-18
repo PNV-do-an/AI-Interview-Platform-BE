@@ -100,6 +100,25 @@ public class User implements UserDetails {
     @Column(name = "avatar", columnDefinition = "LONGTEXT")
     private String avatar;
 
+    /** Tạm khóa bởi chính chủ (không phải khóa của admin); đăng nhập lại thành công sẽ xóa mốc này. */
+    @Column(name = "deactivated_at")
+    private LocalDateTime deactivatedAt;
+
+    /** false = tài khoản tạo từ Google/GitHub chưa từng đặt mật khẩu thật. */
+    @Column(name = "password_set", nullable = false)
+    @Builder.Default
+    private boolean passwordSet = true;
+
+    /** true = chủ tài khoản đã chủ động hủy liên kết Google, chặn đăng nhập Google tới khi nối lại. */
+    @Column(name = "google_unlinked", nullable = false)
+    @Builder.Default
+    private boolean googleUnlinked = false;
+
+    /** true = chủ tài khoản đã chủ động hủy liên kết GitHub, chặn đăng nhập GitHub tới khi nối lại. */
+    @Column(name = "github_unlinked", nullable = false)
+    @Builder.Default
+    private boolean githubUnlinked = false;
+
     @PrePersist
     protected void onCreate() {
         createdAt = LocalDateTime.now();

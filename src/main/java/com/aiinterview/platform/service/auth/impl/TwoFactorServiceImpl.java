@@ -95,6 +95,7 @@ public class TwoFactorServiceImpl implements TwoFactorService {
         loginAttemptRepository.save(new LoginAttempt(email, ipClient, true));
         user.setLoginAttempts(0);
         user.setLockUntil(null);
+        user.setDeactivatedAt(null);
         userRepository.save(user);
 
         String sessionId = userSessionService.start(user, request);

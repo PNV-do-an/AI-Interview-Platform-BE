@@ -2,6 +2,9 @@ package com.aiinterview.platform.service.auth.impl;
 
 import com.aiinterview.platform.common.exception.InvalidAccountException;
 import com.aiinterview.platform.model.entity.User;
+import com.aiinterview.platform.model.entity.UserOauthLink;
+import com.aiinterview.platform.model.enums.OauthProvider;
+import com.aiinterview.platform.model.repository.UserOauthLinkRepository;
 import com.aiinterview.platform.model.repository.UserRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,8 +33,8 @@ import static org.mockito.Mockito.when;
 
 /**
  * POST /auth/github (folder 00). Three sequential HTTP calls and the order matters: exchange code for
- * a token, read /user, and only when /user has no email read /user/emails. The email fallback walks
- * the list twice — primary+verified wins, otherwise the first verified one.
+ * a token, read /user, then read /user/emails to require a verified email.
+ * The email fallback prefers primary+verified, otherwise the first verified one.
  *
  * <p>Mỗi test chia 3 khối comment: <b>Arrange</b> (dựng gì) → <b>Act</b> (gọi gì) → <b>Assert</b>
  * (khẳng định gì). Test một lời gọi thì gộp Act &amp; Assert.</p>
@@ -47,6 +50,8 @@ class GithubAuthInterfaceImplTest {
     @Mock
     private UserRepository userRepository;
     @Mock
+    private UserOauthLinkRepository userOauthLinkRepository;
+    @Mock
     private PasswordEncoder passwordEncoder;
 
     private StubHttpClient http;
@@ -56,7 +61,7 @@ class GithubAuthInterfaceImplTest {
     @BeforeEach
     void setUp() {
         http = new StubHttpClient();
-        service = new GithubAuthInterfaceImpl(userRepository, passwordEncoder, http);
+        service = new GithubAuthInterfaceImpl(userRepository, userOauthLinkRepository, passwordEncoder, http);
         ReflectionTestUtils.setField(service, "clientId", CLIENT_ID);
         ReflectionTestUtils.setField(service, "clientSecret", CLIENT_SECRET);
         httpRequest = mock(HttpServletRequest.class);
@@ -180,21 +185,35 @@ class GithubAuthInterfaceImplTest {
     }
 
     @Test
-    @DisplayName("Profile co email: chi goi 2 endpoint, dung email do")
-    void loginWithGithub_profileEmail_isUsedDirectly() {
-        // Arrange: /user da co email nen khong can /user/emails; user da ton tai trong DB
+    @DisplayName("Profile co email: van phai xac minh qua /user/emails")
+    void loginWithGithub_profileEmail_requiresVerifiedAddress() {
+        // Arrange: a public profile email alone is not proof of ownership
         User existing = User.builder().id(4L).email(EMAIL).fullName("Octo").enabled(true).build();
-        http.enqueue(200, token("gh-token")).enqueue(200, profile(EMAIL, "octocat", "Octo Cat"));
+        http.enqueue(200, token("gh-token")).enqueue(200, profile(EMAIL, "octocat", "Octo Cat"))
+                .enqueue(200, verifiedEmail());
         when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(existing));
 
         // Act
         User result = service.loginWithGithub("code", null, httpRequest);
 
-        // Assert: dung 2 loi goi theo dung thu tu, va tra dung user cu
+        // Assert: only the verified email is used to find the existing user
         assertThat(result).isSameAs(existing);
         assertThat(http.requestUris()).containsExactly(
                 "https://github.com/login/oauth/access_token",
-                "https://api.github.com/user");
+                "https://api.github.com/user",
+                "https://api.github.com/user/emails");
+    }
+
+    @Test
+    @DisplayName("Email cong khai chua xac minh khong duoc dung de chiem tai khoan")
+    void loginWithGithub_publicUnverifiedEmail_isRejected() {
+        http.enqueue(200, token("gh-token")).enqueue(200, profile(EMAIL, "octocat", "Octo"))
+                .enqueue(200, "[{\"email\":\"" + EMAIL + "\",\"primary\":true,\"verified\":false}]");
+
+        assertThatThrownBy(() -> service.loginWithGithub("code", REDIRECT, httpRequest))
+                .isInstanceOf(InvalidAccountException.class)
+                .hasMessage("GitHub tài khoản chưa có email đã xác minh");
+        verifyNoInteractions(userRepository);
     }
 
     @Test
@@ -270,7 +289,8 @@ class GithubAuthInterfaceImplTest {
     @DisplayName("Lan dau dang nhap: tao user, thieu ten thi lay login GitHub lam fullName")
     void loginWithGithub_newUser_isCreatedWithLoginAsName() {
         // Arrange: email chua co trong DB, profile khong co name (chi co login)
-        http.enqueue(200, token("gh-token")).enqueue(200, profile(EMAIL, "octocat", ""));
+        http.enqueue(200, token("gh-token")).enqueue(200, profile(EMAIL, "octocat", ""))
+                .enqueue(200, verifiedEmail());
         when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.empty());
         when(passwordEncoder.encode(anyString())).thenReturn("encoded-random");
         when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -291,7 +311,8 @@ class GithubAuthInterfaceImplTest {
     @DisplayName("Tai khoan bi khoa hoac da xoa mem khong dang nhap duoc bang GitHub")
     void loginWithGithub_lockedOrDeletedUser_isRejected() {
         // Arrange: user da ton tai nhung bi admin khoa
-        http.enqueue(200, token("gh-token")).enqueue(200, profile(EMAIL, "octocat", "Octo"));
+        http.enqueue(200, token("gh-token")).enqueue(200, profile(EMAIL, "octocat", "Octo"))
+                .enqueue(200, verifiedEmail());
         when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(
                 User.builder().id(4L).email(EMAIL).fullName("Octo").enabled(true).locked(true).build()));
 
@@ -307,7 +328,8 @@ class GithubAuthInterfaceImplTest {
     @DisplayName("Tai khoan da xoa mem bi tu choi voi message rieng")
     void loginWithGithub_deletedUser_isRejected() {
         // Arrange: user da xoa mem (deletedAt != null)
-        http.enqueue(200, token("gh-token")).enqueue(200, profile(EMAIL, "octocat", "Octo"));
+        http.enqueue(200, token("gh-token")).enqueue(200, profile(EMAIL, "octocat", "Octo"))
+                .enqueue(200, verifiedEmail());
         when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(
                 User.builder().id(4L).email(EMAIL).fullName("Octo").enabled(true)
                         .deletedAt(LocalDateTime.now()).build()));
@@ -318,11 +340,74 @@ class GithubAuthInterfaceImplTest {
                 .hasMessage("Tài khoản không tồn tại hoặc đã bị xóa");
     }
 
+    @Test
+    @DisplayName("User da huy lien ket GitHub thi khong dang nhap bang GitHub duoc")
+    void loginWithGithub_unlinkedFlag_blocksLogin() {
+        // Arrange
+        http.enqueue(200, token("gh-token")).enqueue(200, profile(EMAIL, "octocat", "Octo"))
+                .enqueue(200, verifiedEmail());
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(
+                User.builder().id(4L).email(EMAIL).fullName("Octo").enabled(true).githubUnlinked(true).build()));
+
+        // Act & Assert
+        assertThatThrownBy(() -> service.loginWithGithub("code", REDIRECT, httpRequest))
+                .isInstanceOf(InvalidAccountException.class)
+                .hasMessageContaining("Bạn đã hủy liên kết GitHub");
+
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    @DisplayName("Dang nhap GitHub thanh cong sau tam khoa se xoa deactivatedAt")
+    void loginWithGithub_deactivatedUser_isReactivated() {
+        // Arrange
+        User user = User.builder().id(4L).email(EMAIL).fullName("Octo").enabled(true)
+                .deactivatedAt(LocalDateTime.now()).build();
+        http.enqueue(200, token("gh-token")).enqueue(200, profile(EMAIL, "octocat", "Octo"))
+                .enqueue(200, verifiedEmail());
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(user));
+
+        // Act
+        User result = service.loginWithGithub("code", REDIRECT, httpRequest);
+
+        // Assert
+        assertThat(result).isSameAs(user);
+        assertThat(user.getDeactivatedAt()).isNull();
+        verify(userRepository).save(user);
+    }
+
+    @Test
+    @DisplayName("Da co lien ket GitHub theo id thi di thang theo lien ket")
+    void loginWithGithub_existingLink_winsOverEmail() {
+        // Arrange
+        User user = User.builder().id(9L).email(EMAIL).fullName("Octo").enabled(true).build();
+        http.enqueue(200, token("gh-token")).enqueue(200, profile(EMAIL, "octocat", "Octo"))
+                .enqueue(200, verifiedEmail());
+        when(userOauthLinkRepository.findByProviderAndProviderUserId(OauthProvider.GITHUB, "77"))
+                .thenReturn(Optional.of(UserOauthLink.builder()
+                        .id(1L).userId(9L).provider(OauthProvider.GITHUB)
+                        .providerUserId("77").linkedAt(LocalDateTime.now()).build()));
+        when(userRepository.findById(9L)).thenReturn(Optional.of(user));
+
+        // Act
+        User result = service.loginWithGithub("code", REDIRECT, httpRequest);
+
+        // Assert
+        assertThat(result).isSameAs(user);
+        verify(userRepository, never()).findByEmail(anyString());
+        verify(userRepository, never()).save(any(User.class));
+    }
+
     private static String token(String accessToken) {
         return "{\"access_token\":\"" + accessToken + "\",\"token_type\":\"bearer\"}";
     }
 
+    private static String verifiedEmail() {
+        return "[{\"email\":\"" + EMAIL + "\",\"primary\":true,\"verified\":true}]";
+    }
+
     private static String profile(String email, String login, String name) {
-        return "{\"login\":\"" + login + "\",\"name\":\"" + name + "\",\"email\":\"" + email + "\"}";
+        return "{\"id\":77,\"login\":\"" + login + "\",\"name\":\"" + name
+                + "\",\"email\":\"" + email + "\"}";
     }
 }
