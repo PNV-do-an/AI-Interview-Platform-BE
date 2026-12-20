@@ -10,6 +10,7 @@ import com.aiinterview.platform.model.entity.User;
 import com.aiinterview.platform.model.repository.UserRepository;
 import com.aiinterview.platform.security.utils.SecurityUtils;
 import com.aiinterview.platform.service.ai.FreeInterviewAssistantService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -27,7 +28,7 @@ public class FreeInterviewAssistantController {
     @PostMapping("/question")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<GenerateQuestionResponse>> generateQuestion(
-            @RequestBody GenerateQuestionRequest request) {
+            @Valid @RequestBody GenerateQuestionRequest request) {
         SecurityUtils.getCurrentUser(userRepository);
         return ResponseEntity.ok(ApiResponse.success(
                 freeInterviewAssistantService.generateQuestion(request)));
@@ -45,7 +46,7 @@ public class FreeInterviewAssistantController {
     @PostMapping("/evaluate")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<EvaluateFreeInterviewResponse>> evaluate(
-            @RequestBody EvaluateFreeInterviewRequest request) {
+            @Valid @RequestBody EvaluateFreeInterviewRequest request) {
         SecurityUtils.getCurrentUser(userRepository);
         return ResponseEntity.ok(ApiResponse.success(
                 freeInterviewAssistantService.evaluate(request)));

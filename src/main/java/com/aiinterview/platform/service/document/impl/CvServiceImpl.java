@@ -48,6 +48,7 @@ import java.util.List;
 public class CvServiceImpl implements CvService {
 
     private static final long MAX_FILE_SIZE = 10L * 1024 * 1024;
+    private static final int MAX_CV_TEXT_LENGTH = 30_000;
     private static final int RECOMMENDATION_LIMIT = 5;
     private static final String POSITION_MISMATCH = "POSITION_MISMATCH";
     private static final String LEVEL_UP = "LEVEL_UP";
@@ -92,6 +93,9 @@ public class CvServiceImpl implements CvService {
         if (rawText == null || rawText.isBlank()) {
             throw new BadRequestException("Không trích xuất được văn bản từ file CV");
         }
+        if (rawText.length() > MAX_CV_TEXT_LENGTH) {
+            throw new BadRequestException("Nội dung CV sau khi trích xuất vượt quá 30000 ký tự");
+        }
 
         // Ghi file vật lý trước khi gọi AI đúng như hành vi cũ (không phải DB, không mở transaction).
         String fileName = persistCvFile(file);
@@ -116,6 +120,9 @@ public class CvServiceImpl implements CvService {
     public AiExecutionResult<CvParseResponse> parseCvText(String cvText, User user, Long targetPositionId) {
         if (cvText == null || cvText.isBlank()) {
             throw new BadRequestException("CV text không được để trống");
+        }
+        if (cvText.length() > MAX_CV_TEXT_LENGTH) {
+            throw new BadRequestException("CV text vượt quá 30000 ký tự");
         }
         String targetPositionTitle = resolveTargetPosition(targetPositionId);
         return aiExecutionTemplate.execute(
