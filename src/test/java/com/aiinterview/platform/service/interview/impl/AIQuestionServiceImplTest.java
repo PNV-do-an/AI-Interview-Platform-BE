@@ -4,7 +4,6 @@ import com.aiinterview.platform.model.dto.response.AnswerEvaluationResponse;
 import com.aiinterview.platform.service.ai.credit.AiExecutionTemplate;
 import com.aiinterview.platform.service.ai.credit.AiFeatureHandler;
 import com.aiinterview.platform.service.ai.credit.model.AiExecutionResult;
-import com.aiinterview.platform.service.infra.OpenAiClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,8 +21,7 @@ import static org.mockito.Mockito.when;
  * Chấm câu trả lời theo rubric 4 tiêu chí (spec 2026-11-24 §13.4). Điểm quan trọng là server
  * cộng điểm từ breakdown chứ không tin con số tổng AI tự khai, và cờ is_correct phải khớp điểm.
  *
- * <p>Lời gọi AI đi qua {@link AiExecutionTemplate} (mock) nên test không gọi mạng; phần luồng
- * set/mock interview còn dùng {@link OpenAiClient} trực tiếp nên vẫn được mock.</p>
+ * <p>Lời gọi AI đi qua {@link AiExecutionTemplate} (mock) nên test không gọi mạng.</p>
  *
  * <p>Mỗi test chia 3 khối comment: <b>Arrange</b> → <b>Act</b> → <b>Assert</b>.</p>
  */
@@ -31,14 +29,13 @@ class AIQuestionServiceImplTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private AiExecutionTemplate aiExecutionTemplate;
-    private OpenAiClient openAiClient;
     private AIQuestionServiceImpl service;
 
     @BeforeEach
     void setUp() {
         aiExecutionTemplate = mock(AiExecutionTemplate.class);
-        openAiClient = mock(OpenAiClient.class);
-        service = new AIQuestionServiceImpl(aiExecutionTemplate, openAiClient, objectMapper, mock(com.aiinterview.platform.rubric.RubricService.class));
+        service = new AIQuestionServiceImpl(aiExecutionTemplate, objectMapper,
+                mock(com.aiinterview.platform.rubric.RubricService.class));
     }
 
     @Test

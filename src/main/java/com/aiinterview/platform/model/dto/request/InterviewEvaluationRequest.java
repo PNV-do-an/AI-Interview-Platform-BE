@@ -23,6 +23,7 @@ public class InterviewEvaluationRequest {
 
     /** Bắt buộc: sau này đổi thang chấm phải ghi version mới, dữ liệu cũ đọc lại vẫn đúng. */
     @NotBlank(message = "rubricVersion không được để trống")
+    @Size(max = 100, message = "rubricVersion tối đa 100 ký tự")
     private String rubricVersion;
 
     // Cột là TEXT (65.535 byte) nên phải chặn từ lúc ghi: payload quá dài sẽ chết ở DB, trả 500.
@@ -37,6 +38,7 @@ public class InterviewEvaluationRequest {
      * interview_answers.feedback/score để trang báo cáo không phải tự bịa nhận xét.
      */
     @Valid
+    @Size(max = 20, message = "Tối đa 20 câu trả lời trong một lần chấm")
     private List<AnswerEvaluation> answers;
 
     @Data

@@ -2,11 +2,14 @@ package com.aiinterview.platform.service.ai.credit;
 
 import com.aiinterview.platform.model.entity.AiUsageLog;
 import com.aiinterview.platform.model.repository.AiUsageLogRepository;
+import com.aiinterview.platform.service.ai.credit.model.AiUsage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
 
 /**
  * Ghi {@code ai_usage_log} trong transaction <b>riêng</b> (REQUIRES_NEW).
@@ -43,5 +46,15 @@ public class AiUsageLogService {
                     entry.getRequestId(), entry.getFeatureCode(), entry.getAttempt(), e);
             return null;
         }
+    }
+
+    /** Returns all attempt usages so an idempotent replay can report the original provider token totals. */
+    public List<AiUsage> usagesForRequest(String requestId) {
+        return usageLogRepository.findByRequestIdOrderByIdAsc(requestId).stream()
+                .map(entry -> AiUsage.builder()
+                        .promptTokens(entry.getInputTokens())
+                        .completionTokens(entry.getOutputTokens())
+                        .build())
+                .toList();
     }
 }

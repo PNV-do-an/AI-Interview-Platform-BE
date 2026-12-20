@@ -16,7 +16,6 @@ import com.aiinterview.platform.model.enums.DifficultyLevel;
 import com.aiinterview.platform.model.enums.QuestionType;
 import com.aiinterview.platform.service.interview.AIQuestionService;
 import com.aiinterview.platform.common.AiCreditHeaders;
-import com.aiinterview.platform.service.infra.OpenAiClient;
 import com.aiinterview.platform.service.ai.credit.AiExecutionTemplate;
 import com.aiinterview.platform.service.ai.credit.DelegatingAiFeatureHandler;
 import com.aiinterview.platform.service.ai.credit.model.AiCompletionRequest;
@@ -47,7 +46,6 @@ public class AIQuestionServiceImpl implements AIQuestionService {
     private static final double PASS_SCORE = 6.0;
 
     private final AiExecutionTemplate aiExecutionTemplate;
-    private final OpenAiClient openAiClient;
     private final ObjectMapper objectMapper;
     private final RubricService rubricService;
 
@@ -122,16 +120,28 @@ public class AIQuestionServiceImpl implements AIQuestionService {
         if (ctx.skillKey() == null || ctx.skillKey().isBlank()) {
             throw new AIServiceException("Skill trống, không thể sinh bộ câu hỏi");
         }
+        String featureCode = ctx.scope() == com.aiinterview.platform.model.enums.QuestionSetScope.INTERVIEW
+                ? "AI_INTERVIEW_QUESTION" : "STUDY_GENERATE_QUESTIONS";
+        String prompt = buildSetPrompt(ctx);
+        AiExecutionResult<SetGeneration> execution = aiExecutionTemplate.execute(featureCode, prompt,
+                AiCreditHeaders.currentRequestId(), AiCreditHeaders.currentIdempotencyKey(),
+                new DelegatingAiFeatureHandler<>(featureCode,
+                        (input, retry) -> AiCompletionRequest.builder()
+                                .userPrompt(String.valueOf(input)
+                                        + (retry == null ? "" : "\n\nPrevious validation error: " + retry))
+                                .responseFormat("json_object").build(),
+                        response -> parseGeneratedSet(parseJson(response), ctx)));
+        return execution.getValue();
+    }
 
-        JsonNode root = openAiClient.chatJson(buildSetPrompt(ctx));
+    private SetGeneration parseGeneratedSet(JsonNode root, SetGenerationContext ctx) {
         String theme = root.path("theme").asText("").trim();
         if (theme.isEmpty()) {
-            // Không có theme thì cả bộ mất mạch liên kết, không thể lưu thành bộ hợp lệ.
-            throw new AIServiceException("AI trả dữ liệu không hợp lệ: thiếu field 'theme'");
+            throw new AiInvalidOutputException("AI output thiếu field 'theme'");
         }
         JsonNode arr = root.path("questions");
         if (!arr.isArray()) {
-            throw new AIServiceException("AI trả dữ liệu không hợp lệ: thiếu field 'questions'");
+            throw new AiInvalidOutputException("AI output thiếu array 'questions'");
         }
 
         List<SetGeneration.GeneratedQuestion> questions = new ArrayList<>();
@@ -150,7 +160,7 @@ public class AIQuestionServiceImpl implements AIQuestionService {
                     item.path("difficulty").asText("")));
         }
         if (questions.isEmpty()) {
-            throw new AIServiceException("Không sinh được câu hỏi nào cho bộ mới");
+            throw new AiInvalidOutputException("AI không sinh được câu hỏi hợp lệ nào");
         }
         return new SetGeneration(theme, root.path("concept").asText("").trim(), questions);
     }
@@ -269,7 +279,7 @@ public class AIQuestionServiceImpl implements AIQuestionService {
         try {
             return objectMapper.readTree(response.getContent());
         } catch (Exception e) {
-            throw new AIServiceException("AI trả về JSON không hợp lệ", e);
+            throw new AiInvalidOutputException("AI trả về JSON không hợp lệ");
         }
     }
 
@@ -278,7 +288,7 @@ public class AIQuestionServiceImpl implements AIQuestionService {
         if (samples == null || samples.isEmpty()) {
             throw new AIServiceException("Chưa có câu trả lời nào để đánh giá");
         }
-        JsonNode node = openAiClient.chatJsonEval(buildProgramSummaryPrompt(samples));
+        JsonNode node = executeJson("STUDY_EVAL_ANSWER", buildProgramSummaryPrompt(samples));
         return new AiProgramSummary(
                 textOrDefault(node.path("level").asText(null), "INTERMEDIATE"),
                 stringList(node.path("strengths")),

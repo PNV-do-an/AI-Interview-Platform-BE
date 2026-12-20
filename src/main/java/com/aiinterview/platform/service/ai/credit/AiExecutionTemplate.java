@@ -1,5 +1,6 @@
 package com.aiinterview.platform.service.ai.credit;
 
+import com.aiinterview.platform.common.AiCreditHeaders;
 import com.aiinterview.platform.common.exception.AiFeatureDisabledException;
 import com.aiinterview.platform.common.exception.AiInputTooLargeException;
 import com.aiinterview.platform.common.exception.AiInvalidOutputException;
@@ -175,12 +176,7 @@ public class AiExecutionTemplate {
 
         // Request của lần thử 1 được dựng sớm để ước tính giữ chỗ đúng prompt thật.
         AiCompletionRequest firstRequest = buildRequest(handler, config, input, null);
-        if (config.getMaxInputTokens() != null && config.getMaxInputTokens() > 0) {
-            long estimated = pricingService.estimateInputTokens(firstRequest.getSystemPrompt(), firstRequest.getUserPrompt());
-            if (estimated > config.getMaxInputTokens()) {
-                throw new AiInputTooLargeException(featureCode, estimated, config.getMaxInputTokens());
-            }
-        }
+        validateInputSize(featureCode, config, firstRequest);
 
         boolean chargeable = config.isChargeable();
         boolean enforced = AiFeatureConfigService.MODE_ENFORCE.equals(mode);
@@ -219,6 +215,8 @@ public class AiExecutionTemplate {
                 AiCompletionRequest request = attempt == 1
                         ? firstRequest
                         : buildRequest(handler, config, input, feedback);
+                // Retry feedback cũng làm prompt dài hơn nên phải kiểm tra lại trước mỗi lần gọi provider.
+                validateInputSize(featureCode, config, request);
 
                 long startedAt = System.currentTimeMillis();
                 AiResponse response;
@@ -234,6 +232,7 @@ public class AiExecutionTemplate {
                             "Lỗi gọi provider AI: " + e.getMessage(), false, e);
                 }
                 long durationMs = System.currentTimeMillis() - startedAt;
+                AiCreditHeaders.recordUsage(response == null ? null : response.getUsage());
 
                 // Thiếu usage ⇒ không thể tính tiền ⇒ thất bại, KHÔNG retry (AC-METERING-03).
                 if (response == null || (response.getUsage() == null && !price.isFixedRequest())) {
@@ -371,6 +370,17 @@ public class AiExecutionTemplate {
                 .build();
     }
 
+    private void validateInputSize(String featureCode, AiFeatureConfig config, AiCompletionRequest request) {
+        Integer maxInputTokens = config.getMaxInputTokens();
+        if (maxInputTokens == null || maxInputTokens <= 0) {
+            return;
+        }
+        long estimated = pricingService.estimateInputTokens(request.getSystemPrompt(), request.getUserPrompt());
+        if (estimated > maxInputTokens) {
+            throw new AiInputTooLargeException(featureCode, estimated, maxInputTokens);
+        }
+    }
+
     /** Nối prompt quản trị vào cuối system prompt; rỗng thì giữ nguyên. */
     private String appendPromptConfig(String systemPrompt) {
         String custom = aiRuntimeSettings.promptConfig();
@@ -461,6 +471,13 @@ public class AiExecutionTemplate {
     private <T> AiExecutionResult<T> replayResult(AiFeatureHandler<T> handler, AiCreditTx tx, String mode) {
         try {
             AiResponse response = objectMapper.readValue(tx.getResponsePayload(), AiResponse.class);
+            List<AiUsage> usages = usageLogService.usagesForRequest(tx.getRequestId());
+            if (usages.isEmpty()) {
+                AiCreditHeaders.recordUsage(null);
+                AiCreditHeaders.recordUsage(response.getUsage());
+            } else {
+                usages.forEach(AiCreditHeaders::recordUsage);
+            }
             T value = handler.parse(response);
             return AiExecutionResult.<T>builder()
                     .value(value)

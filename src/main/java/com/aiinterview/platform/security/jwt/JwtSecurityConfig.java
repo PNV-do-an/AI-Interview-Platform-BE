@@ -111,6 +111,11 @@ public class JwtSecurityConfig {
         config.setAllowedOrigins(origins);
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"));
         config.setAllowedHeaders(List.of("*"));
+        config.setExposedHeaders(List.of(
+                "X-Request-Id", "X-Idempotent-Replay", "X-AI-Settlement-Pending",
+                "X-AI-Credits-Charged", "X-AI-Credits-Reserved", "X-AI-Credits-Balance",
+                "X-AI-Credits-Shadow", "X-AI-Price-Version", "X-AI-Input-Tokens",
+                "X-AI-Output-Tokens", "X-AI-Token-Usage"));
         config.setAllowCredentials(allowCredentials);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

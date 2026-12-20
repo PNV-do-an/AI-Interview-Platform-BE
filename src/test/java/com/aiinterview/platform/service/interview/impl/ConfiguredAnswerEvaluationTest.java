@@ -4,7 +4,6 @@ import com.aiinterview.platform.common.exception.AiInvalidOutputException;
 import com.aiinterview.platform.model.enums.QuestionArchetype;
 import com.aiinterview.platform.rubric.*;
 import com.aiinterview.platform.service.ai.credit.AiExecutionTemplate;
-import com.aiinterview.platform.service.infra.OpenAiClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
@@ -17,7 +16,7 @@ class ConfiguredAnswerEvaluationTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final RubricService rubricService = new RubricService(mock(RubricRevisionRepository.class), mapper);
     private final AIQuestionServiceImpl service = new AIQuestionServiceImpl(
-            mock(AiExecutionTemplate.class), mock(OpenAiClient.class), mapper, rubricService);
+            mock(AiExecutionTemplate.class), mapper, rubricService);
     private RubricDefinition definition() {
         var descriptors = List.of("Missing", "Weak", "Partial", "Good", "Excellent");
         return new RubricDefinition(QuestionArchetype.DEBUGGING, 7L, "Debugging",

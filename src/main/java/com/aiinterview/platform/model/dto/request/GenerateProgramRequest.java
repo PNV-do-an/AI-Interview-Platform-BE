@@ -15,6 +15,7 @@ public class GenerateProgramRequest {
 
     private ProgramType programType;
 
+    @Size(max = 200, message = "Vị trí mục tiêu tối đa 200 ký tự")
     private String targetPosition;
 
     private Integer questionsPerTopic;
@@ -31,6 +32,7 @@ public class GenerateProgramRequest {
     public static class SkillSelection {
 
         @NotBlank(message = "Tên kỹ năng không được để trống")
+        @Size(max = 200, message = "Tên kỹ năng tối đa 200 ký tự")
         private String skillName;
 
         @NotNull(message = "Phải chọn độ khó cho từng kỹ năng")
