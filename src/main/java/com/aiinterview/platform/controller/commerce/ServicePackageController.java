@@ -3,6 +3,9 @@ package com.aiinterview.platform.controller.commerce;
 import com.aiinterview.platform.common.response.ApiResponse;
 import com.aiinterview.platform.model.dto.request.ServicePackageRequest;
 import com.aiinterview.platform.model.dto.response.ServicePackageResponse;
+import com.aiinterview.platform.model.entity.User;
+import com.aiinterview.platform.model.repository.UserRepository;
+import com.aiinterview.platform.security.utils.SecurityUtils;
 import com.aiinterview.platform.service.commerce.ServicePackageService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -18,11 +21,20 @@ import java.util.List;
 public class ServicePackageController {
 
     private final ServicePackageService servicePackageService;
+    private final UserRepository userRepository;
 
     /** GET /api/v1/packages — danh sách gói đang mở bán (mọi user đã đăng nhập) */
     @GetMapping
     public ResponseEntity<ApiResponse<List<ServicePackageResponse>>> listActive() {
         return ResponseEntity.ok(ApiResponse.success(servicePackageService.listActive()));
+    }
+
+    /** GET /api/v1/packages/current — gói hiện tại của ứng viên (hoặc gói mặc định) */
+    @GetMapping("/current")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<ServicePackageResponse>> current() {
+        User user = SecurityUtils.getCurrentUser(userRepository);
+        return ResponseEntity.ok(ApiResponse.success(servicePackageService.current(user)));
     }
 
     /** GET /api/v1/packages/all — toàn bộ gói kể cả đã vô hiệu hóa */

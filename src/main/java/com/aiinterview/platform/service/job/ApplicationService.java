@@ -7,10 +7,15 @@ import com.aiinterview.platform.model.dto.response.ApplicationDetailResponse;
 import com.aiinterview.platform.model.dto.response.ApplicationFunnelResponse;
 import com.aiinterview.platform.model.dto.response.ApplicationResponse;
 import org.springframework.data.domain.Page;
+import org.springframework.web.multipart.MultipartFile;
 
 public interface ApplicationService {
 
     ApplicationResponse apply(Long jobId, ApplyJobRequest request);
+    ApplicationResponse applyWithCv(Long jobId, String coverLetter, MultipartFile file);
+    ApplicationCvDownload downloadCv(Long applicationId);
+
+    record ApplicationCvDownload(String fileName, String contentType, byte[] content) {}
 
     Page<ApplicationResponse> getMyApplications(int page, int size);
 

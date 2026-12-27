@@ -7,13 +7,16 @@ import com.aiinterview.platform.model.dto.request.StartInterviewRequest;
 import com.aiinterview.platform.model.dto.response.InterviewRuntimeConfigResponse;
 import com.aiinterview.platform.model.dto.response.InterviewSeedPlanResponse;
 import com.aiinterview.platform.model.dto.response.InterviewSessionResponse;
+import com.aiinterview.platform.model.dto.response.LiveSessionTokenResponse;
 import com.aiinterview.platform.model.dto.response.QuizQuestionResponse;
 import com.aiinterview.platform.model.entity.InterviewSession;
 import com.aiinterview.platform.model.repository.InterviewAnswerRepository;
 import com.aiinterview.platform.model.entity.JobDescription;
+import com.aiinterview.platform.model.entity.ServicePackage;
 import com.aiinterview.platform.model.entity.User;
 import com.aiinterview.platform.model.entity.UserCv;
 import com.aiinterview.platform.model.enums.InterviewMode;
+import com.aiinterview.platform.model.enums.InterviewSessionStatus;
 import com.aiinterview.platform.model.enums.InterviewStyle;
 import com.aiinterview.platform.model.repository.InterviewAnswerRepository;
 import com.aiinterview.platform.model.repository.InterviewReportRepository;
@@ -45,6 +48,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -58,6 +62,8 @@ class MockInterviewServiceImplTest {
     private static final Long USER_ID = 9L;
 
     private final InterviewSessionRepository sessionRepository = mock(InterviewSessionRepository.class);
+    private final com.aiinterview.platform.model.repository.ServicePackageRepository servicePackageRepository =
+            mock(com.aiinterview.platform.model.repository.ServicePackageRepository.class);
     private final InterviewAnswerRepository answerRepository = mock(InterviewAnswerRepository.class);
     private final InterviewReportRepository reportRepository = mock(InterviewReportRepository.class);
     private final JobDescriptionRepository jobRepository = mock(JobDescriptionRepository.class);
@@ -72,7 +78,7 @@ class MockInterviewServiceImplTest {
     private final AiRateLimiter aiRateLimiter = mock(AiRateLimiter.class);
 
     private final MockInterviewServiceImpl service = new MockInterviewServiceImpl(
-            sessionRepository, answerRepository, reportRepository, jobRepository, aiEngine,
+            sessionRepository, servicePackageRepository, answerRepository, reportRepository, jobRepository, aiEngine,
             avatarReportEvaluator, seedService,
             mock(PlatformTransactionManager.class), aiRuntimeSettings,
             mock(com.aiinterview.platform.service.ai.AvatarArchetypeEvaluationService.class),
@@ -290,17 +296,64 @@ class MockInterviewServiceImplTest {
         when(userCvRepository.findTopByUserIdOrderByUpdatedAtDesc(USER_ID)).thenReturn(Optional.of(cv));
         InterviewContext context = new InterviewContext("vi-VN", 15, 5, "Ứng viên backend.",
                 List.of("Java"), List.of(), List.of(), List.of("Spring Boot"), List.of("Java"));
-        when(interviewContextService.build(any(), any(), any(Integer.class))).thenReturn(context);
+        when(interviewContextService.build(any(), any(), any(Integer.class), nullable(Integer.class)))
+                .thenReturn(context);
         when(sessionRepository.save(any(InterviewSession.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
         InterviewSessionResponse response = service.start(candidate(), aiLiveRequest());
 
         assertThat(response.getMode()).isEqualTo(InterviewMode.AI_LIVE);
+        assertThat(response.getLiveMaxMinutes()).isEqualTo(15);
         ArgumentCaptor<InterviewSession> saved = ArgumentCaptor.forClass(InterviewSession.class);
         verify(sessionRepository).save(saved.capture());
         assertThat(saved.getValue().getCvId()).isEqualTo(31L);
         assertThat(saved.getValue().getContextJson()).contains("vi-VN").contains("Spring Boot");
+    }
+
+    @Test
+    void returnsThePackagesLiveMinutesWithTheCreatedSession() {
+        givenJob();
+        User candidate = candidate();
+        candidate.setServicePackage(ServicePackage.builder()
+                .features(List.of("5 phút phỏng vấn AI Live")).build());
+        UserCv cv = new UserCv();
+        when(userCvRepository.findTopByUserIdOrderByUpdatedAtDesc(USER_ID)).thenReturn(Optional.of(cv));
+        when(interviewContextService.build(any(), any(), eq(0), eq(5)))
+                .thenReturn(new InterviewContext("vi-VN", 5, 0, "", List.of(),
+                        List.of(), List.of(), List.of(), List.of()));
+        when(sessionRepository.save(any(InterviewSession.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        InterviewSessionResponse response = service.start(candidate, aiLiveRequest());
+
+        assertThat(response.getLiveMaxMinutes()).isEqualTo(5);
+    }
+
+    @Test
+    void mintingLiveTokenUsesCurrentPackageMinutesEvenForAnOlderSession() throws Exception {
+        User candidate = candidate();
+        candidate.setServicePackage(ServicePackage.builder()
+                .features(List.of("5 phút phỏng vấn AI Live")).build());
+        InterviewContext oldContext = new InterviewContext("vi-VN", 15, 0, "", List.of(),
+                List.of(), List.of(), List.of(), List.of());
+        InterviewSession session = InterviewSession.builder()
+                .candidate(candidate).mode(InterviewMode.AI_LIVE)
+                .status(InterviewSessionStatus.IN_PROGRESS)
+                .contextJson(new ObjectMapper().writeValueAsString(oldContext)).build();
+        when(sessionRepository.findById(42L)).thenReturn(Optional.of(session));
+        when(interviewContextService.systemInstruction(any(), nullable(String.class), nullable(String.class)))
+                .thenReturn("instruction");
+        when(geminiLiveTokenService.mint(eq("instruction"), eq(5)))
+                .thenReturn(LiveSessionTokenResponse.builder().maxMinutes(5).build());
+
+        LiveSessionTokenResponse response = service.mintLiveToken(candidate, 42L);
+
+        assertThat(response.getMaxMinutes()).isEqualTo(5);
+        ArgumentCaptor<InterviewContext> context = ArgumentCaptor.forClass(InterviewContext.class);
+        verify(interviewContextService).systemInstruction(
+                context.capture(), nullable(String.class), nullable(String.class));
+        assertThat(context.getValue().maxMinutes()).isEqualTo(5);
     }
 
     private static StartInterviewRequest aiLiveRequest() {

@@ -22,6 +22,7 @@ import com.aiinterview.platform.model.entity.InterviewReport;
 import com.aiinterview.platform.model.entity.InterviewSession;
 import com.aiinterview.platform.model.entity.QuizQuestion;
 import com.aiinterview.platform.model.entity.JobDescription;
+import com.aiinterview.platform.model.entity.ServicePackage;
 import com.aiinterview.platform.model.entity.User;
 import com.aiinterview.platform.model.entity.UserCv;
 import com.aiinterview.platform.model.enums.InterviewMode;
@@ -31,6 +32,7 @@ import com.aiinterview.platform.model.repository.InterviewAnswerRepository;
 import com.aiinterview.platform.model.repository.InterviewReportRepository;
 import com.aiinterview.platform.model.repository.InterviewSessionRepository;
 import com.aiinterview.platform.model.repository.JobDescriptionRepository;
+import com.aiinterview.platform.model.repository.ServicePackageRepository;
 import com.aiinterview.platform.model.repository.UserCvRepository;
 import com.aiinterview.platform.service.interview.AiLiveReportService;
 import com.aiinterview.platform.service.interview.GeminiLiveTokenService;
@@ -39,6 +41,7 @@ import com.aiinterview.platform.service.interview.InterviewContextService;
 import com.aiinterview.platform.service.interview.InterviewSeedService;
 import com.aiinterview.platform.service.interview.MockInterviewService;
 import com.aiinterview.platform.service.admin.AiRuntimeSettings;
+import com.aiinterview.platform.service.commerce.ServicePackageEntitlements;
 import com.aiinterview.platform.service.ai.AvatarReportEvaluator;
 import com.aiinterview.platform.service.ai.InterviewAiEngine;
 import com.aiinterview.platform.service.ai.credit.AiRateLimiter;
@@ -70,6 +73,7 @@ public class MockInterviewServiceImpl implements MockInterviewService {
     static final List<String> RUBRIC_DIMENSIONS = List.of("chuyenMon", "duAn", "tuDuy", "truyenDat", "mucKhop");
 
     private final InterviewSessionRepository sessionRepository;
+    private final ServicePackageRepository servicePackageRepository;
     private final InterviewAnswerRepository answerRepository;
     private final InterviewReportRepository reportRepository;
     private final JobDescriptionRepository jobRepository;
@@ -106,13 +110,17 @@ public class MockInterviewServiceImpl implements MockInterviewService {
     @Transactional(readOnly = true)
     public InterviewRuntimeConfigResponse getRuntimeConfig(User candidate) {
         // Kẹp theo trần gói để FE hiển thị/khởi tạo đúng; gửi lại giá trị này cũng không bị 400.
-        InterviewPlan plan = candidate.getInterviewPlan() == null ? InterviewPlan.FREE : candidate.getInterviewPlan();
+        ServicePackage pkg = effectivePackage(candidate);
+        InterviewPlan plan = effectivePlan(candidate, pkg);
+        Integer packageLiveMinutes = ServicePackageEntitlements.liveMaxMinutes(pkg);
         return InterviewRuntimeConfigResponse.builder()
                 .interviewEnabled(aiRuntimeSettings.isInterviewEnabled())
                 .defaultQuestionCount(Math.min(aiRuntimeSettings.defaultQuestionCount(),
                         plan.getMaxQuestionsPerSession()))
                 .maxAnswerSeconds(aiRuntimeSettings.maxAnswerSeconds())
                 .sttEnabled(aiRuntimeSettings.isSttEnabled())
+                .liveMaxMinutes(packageLiveMinutes != null
+                        ? packageLiveMinutes : interviewContextService.defaultMaxMinutes())
                 .build();
     }
 
@@ -124,30 +132,50 @@ public class MockInterviewServiceImpl implements MockInterviewService {
         InterviewSessionResponse response = InterviewSessionResponse.from(session, answeredCount);
         response.setMaxAnswerSeconds(aiRuntimeSettings.maxAnswerSeconds());
         response.setSttEnabled(aiRuntimeSettings.isSttEnabled());
+        if (session.getMode() == InterviewMode.AI_LIVE) {
+            response.setLiveMaxMinutes(readContext(session).maxMinutes());
+        }
         return response;
     }
 
     private InterviewSession persistNewSession(User candidate, StartInterviewRequest request,
                                                List<QuizQuestion> seeds) {
-        InterviewPlan plan = candidate.getInterviewPlan() == null ? InterviewPlan.FREE : candidate.getInterviewPlan();
+        ServicePackage pkg = effectivePackage(candidate);
+        InterviewPlan plan = effectivePlan(candidate, pkg);
+        Integer aiInterviewLimit = ServicePackageEntitlements.aiInterviewLimit(pkg);
 
-        LocalDateTime startOfDay = LocalDateTime.now().withHour(0).withMinute(0).withSecond(0).withNano(0);
-        long todaySessions = sessionRepository.countByCandidateAndCreatedAtAfter(candidate, startOfDay);
-        if (todaySessions >= plan.getSessionsPerDay()) {
-            throw new BadRequestException("Bạn đã đạt giới hạn " + plan.getSessionsPerDay()
-                    + " phiên phỏng vấn mỗi ngày của gói " + plan.name());
+        if (aiInterviewLimit != null) {
+            long used = sessionRepository.countByCandidateAndCreatedAtAfter(
+                    candidate, packageQuotaStart(candidate, pkg));
+            if (used >= aiInterviewLimit) {
+                throw new BadRequestException("Bạn đã dùng hết " + aiInterviewLimit
+                        + " lượt phỏng vấn AI của gói " + pkg.getName());
+            }
+        } else {
+            LocalDateTime startOfDay = LocalDateTime.now().withHour(0).withMinute(0).withSecond(0).withNano(0);
+            long todaySessions = sessionRepository.countByCandidateAndCreatedAtAfter(candidate, startOfDay);
+            if (todaySessions >= plan.getSessionsPerDay()) {
+                throw new BadRequestException("Bạn đã đạt giới hạn " + plan.getSessionsPerDay()
+                        + " phiên phỏng vấn mỗi ngày của gói " + plan.name());
+            }
         }
 
-        boolean explicitCount = request.getQuestionCount() > 0;
-        // Client bỏ trống số câu ⇒ lấy mặc định admin, nhưng không vượt trần của gói.
-        int requestedCount = explicitCount
-                ? request.getQuestionCount()
-                : Math.min(aiRuntimeSettings.defaultQuestionCount(), plan.getMaxQuestionsPerSession());
-        if (requestedCount > plan.getMaxQuestionsPerSession()) {
-            throw new BadRequestException("Gói " + plan.name() + " cho phép tối đa "
-                    + plan.getMaxQuestionsPerSession() + " câu mỗi phiên");
+        int allowedCount;
+        if (request.getMode() == InterviewMode.AI_LIVE) {
+            // AI_LIVE is limited by minutes in the package, not by question count.
+            allowedCount = 0;
+        } else {
+            boolean explicitCount = request.getQuestionCount() > 0;
+            // Client bỏ trống số câu ⇒ lấy mặc định admin, nhưng không vượt trần của gói.
+            int requestedCount = explicitCount
+                    ? request.getQuestionCount()
+                    : Math.min(aiRuntimeSettings.defaultQuestionCount(), plan.getMaxQuestionsPerSession());
+            if (requestedCount > plan.getMaxQuestionsPerSession()) {
+                throw new BadRequestException("Gói " + plan.name() + " cho phép tối đa "
+                        + plan.getMaxQuestionsPerSession() + " câu mỗi phiên");
+            }
+            allowedCount = Math.min(requestedCount, plan.getMaxQuestionsPerSession());
         }
-        int allowedCount = Math.min(requestedCount, plan.getMaxQuestionsPerSession());
 
         InterviewSession session = new InterviewSession();
         session.setCandidate(candidate);
@@ -171,7 +199,8 @@ public class MockInterviewServiceImpl implements MockInterviewService {
             session.setCvId(cv.getId());
             // Câu hỏi do Gemini Live sinh trong hội thoại, không lấy từ bank.
             session.setQuestions(new ArrayList<>());
-            InterviewContext context = interviewContextService.build(cv, session.getJob(), allowedCount);
+            InterviewContext context = interviewContextService.build(
+                    cv, session.getJob(), 0, ServicePackageEntitlements.liveMaxMinutes(pkg));
             try {
                 session.setContextJson(objectMapper.writeValueAsString(context));
             } catch (Exception e) {
@@ -203,7 +232,7 @@ public class MockInterviewServiceImpl implements MockInterviewService {
             return List.of();
         }
         // Cùng phép kẹp với persistNewSession: số câu nền không vượt trần gói và số câu admin định.
-        InterviewPlan plan = candidate.getInterviewPlan() == null ? InterviewPlan.FREE : candidate.getInterviewPlan();
+        InterviewPlan plan = effectivePlan(candidate, effectivePackage(candidate));
         int requested = request.getQuestionCount() > 0
                 ? request.getQuestionCount()
                 : aiRuntimeSettings.defaultQuestionCount();
@@ -372,9 +401,15 @@ public class MockInterviewServiceImpl implements MockInterviewService {
         // Cùng bộ đếm sliding-window với các feature AI khác để chặn spam mint token.
         aiRateLimiter.acquire(String.valueOf(candidate.getId()), "AI_INTERVIEW_LIVE_TOKEN");
         InterviewContext context = readContext(session);
+        Integer packageMinutes = ServicePackageEntitlements.liveMaxMinutes(effectivePackage(candidate));
+        if (packageMinutes != null && packageMinutes != context.maxMinutes()) {
+            context = new InterviewContext(context.language(), packageMinutes, context.targetQuestions(),
+                    context.candidateSummary(), context.skills(), context.experienceHighlights(),
+                    context.educationHighlights(), context.jobRequirements(), context.focusTopics());
+        }
         String instruction = interviewContextService.systemInstruction(
                 context, session.getTopic(), null);
-        return geminiLiveTokenService.mint(instruction);
+        return geminiLiveTokenService.mint(instruction, context.maxMinutes());
     }
 
     @Override
@@ -756,6 +791,33 @@ public class MockInterviewServiceImpl implements MockInterviewService {
         reportRepository.deleteBySession(session);
         answerRepository.deleteAll(answerRepository.findBySessionOrderByQuestionIndexAsc(session));
         sessionRepository.delete(session);
+    }
+
+    /** Current paid package while it is valid; otherwise the cheapest active package edited by admin. */
+    private ServicePackage effectivePackage(User candidate) {
+        ServicePackage owned = candidate.getServicePackage();
+        LocalDateTime expiresAt = candidate.getServicePackageExpiresAt();
+        if (owned != null && (expiresAt == null || expiresAt.isAfter(LocalDateTime.now()))) {
+            return owned;
+        }
+        return servicePackageRepository.findByActiveTrueOrderByPriceAsc().stream()
+                .findFirst()
+                .orElse(null);
+    }
+
+    private InterviewPlan effectivePlan(User candidate, ServicePackage pkg) {
+        if (pkg != null) {
+            return ServicePackageEntitlements.planFor(pkg);
+        }
+        return candidate.getInterviewPlan() == null ? InterviewPlan.FREE : candidate.getInterviewPlan();
+    }
+
+    private LocalDateTime packageQuotaStart(User candidate, ServicePackage pkg) {
+        if (pkg != null && pkg == candidate.getServicePackage() && candidate.getServicePackageStartedAt() != null) {
+            return candidate.getServicePackageStartedAt();
+        }
+        // Default free package: quota resets each day.
+        return LocalDateTime.now().withHour(0).withMinute(0).withSecond(0).withNano(0);
     }
 
     private JobDescription requireJob(Long jobId, String missingMessage) {

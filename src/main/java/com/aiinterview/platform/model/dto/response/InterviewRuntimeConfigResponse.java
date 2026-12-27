@@ -12,4 +12,6 @@ public class InterviewRuntimeConfigResponse {
     private int defaultQuestionCount;
     private int maxAnswerSeconds;
     private boolean sttEnabled;
+    /** Max minutes for one AI_LIVE call from the candidate's current package. */
+    private int liveMaxMinutes;
 }

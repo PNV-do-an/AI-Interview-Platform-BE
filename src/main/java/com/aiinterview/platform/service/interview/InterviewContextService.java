@@ -36,6 +36,12 @@ public class InterviewContextService {
     private final AIConfig aiConfig;
 
     public InterviewContext build(UserCv cv, JobDescription job, int targetQuestions) {
+        return build(cv, job, targetQuestions, aiConfig.getLiveMaxMinutes());
+    }
+
+    public InterviewContext build(UserCv cv, JobDescription job, int targetQuestions, Integer maxMinutes) {
+        int effectiveMaxMinutes = maxMinutes != null && maxMinutes > 0
+                ? maxMinutes : aiConfig.getLiveMaxMinutes();
         List<String> skills = skillsOf(cv);
         List<String> experience = experienceOf(cv);
         List<String> education = educationOf(cv);
@@ -43,7 +49,7 @@ public class InterviewContextService {
         List<String> focusTopics = focusTopics(skills, knowledgeGapsOf(cv), job);
         return new InterviewContext(
                 LANGUAGE,
-                aiConfig.getLiveMaxMinutes(),
+                effectiveMaxMinutes,
                 targetQuestions,
                 summaryOf(cv, skills, experience, job),
                 skills,
@@ -61,11 +67,11 @@ public class InterviewContextService {
         String position = isBlank(jobTitle) ? "(chưa rõ vị trí)" : jobTitle;
         String company = isBlank(companyName) ? "công ty đang tuyển" : companyName;
         return """
-                Bạn là "NVA" - nhà tuyển dụng AI đến từ AI Interview, đang phỏng vấn ứng viên bằng tiếng Việt
-                qua cuộc gọi thoại thời gian thực.
+                Bạn là "NVA" - nhà tuyển dụng AI đến từ AI Interview, đang thực hiện một buổi phỏng vấn
+                xin việc thật sự bằng tiếng Việt qua cuộc gọi thoại thời gian thực.
                 Vị trí: %s tại %s.
-                Mục tiêu: đánh giá ứng viên cho vị trí trên qua tối đa %d câu hỏi trong tối đa %d phút,
-                bám sát hồ sơ CV và mô tả công việc dưới đây.
+                Thời lượng tối đa: %d phút. Không giới hạn số câu hỏi; hãy dùng thời gian như một buổi
+                phỏng vấn thật để đánh giá ứng viên, bám sát hồ sơ CV và mô tả công việc dưới đây.
 
                 HỒ SƠ ỨNG VIÊN: %s
                 KỸ NĂNG ĐÃ TRÍCH XUẤT: %s
@@ -75,17 +81,18 @@ public class InterviewContextService {
                 CHỦ ĐỀ CẦN ĐÀO SÂU: %s
 
                 QUY TẮC:
-                - Mở đầu bằng câu "Chào bạn, tôi là NVA đến từ AI Interview.", rồi hỏi câu đầu tiên.
-                - Hỏi TỪNG câu một, ngắn gọn 1-2 câu, giọng nói tự nhiên và lịch sự.
-                - Sau mỗi câu trả lời, hoặc hỏi đào sâu theo STAR, hoặc chuyển chủ đề tiếp theo.
+                - Mở đầu bằng câu "Chào bạn, tôi là NVA đến từ AI Interview.", giới thiệu ngắn gọn rồi hỏi câu đầu tiên.
+                - Hỏi TỪNG câu một, ngắn gọn 1-2 câu, giọng nói tự nhiên, lịch sự và chuyên nghiệp.
+                - Nghe câu trả lời rồi đặt câu hỏi tiếp theo dựa trên câu trả lời đó: đào sâu bằng ví dụ, tình huống hoặc mô hình STAR.
+                - Chuyển chủ đề tự nhiên; bao quát kỹ năng, kinh nghiệm, dự án và yêu cầu công việc khi còn thời gian.
                 - Chỉ khai thác thông tin có trong hồ sơ hoặc yêu cầu công việc; không bịa thông tin ứng viên.
                 - Không đọc điểm, không tiết lộ thang chấm hay đáp án mẫu.
                 - Nếu câu trả lời quá ngắn hoặc mơ hồ, khuyến khích ứng viên nêu ví dụ cụ thể.
-                - Khi đủ %d câu hoặc gần hết %d phút, cảm ơn và kết thúc buổi phỏng vấn.
+                - Không tự kết thúc sớm chỉ vì đã hỏi nhiều câu. Khi còn khoảng 1 phút, thông báo và hỏi câu cuối.
+                - Khi hết %d phút, cảm ơn ứng viên và kết thúc buổi phỏng vấn.
                 """.formatted(
                 position,
                 company,
-                ctx.targetQuestions(),
                 ctx.maxMinutes(),
                 safe(ctx.candidateSummary()),
                 join(ctx.skills()),
@@ -93,7 +100,6 @@ public class InterviewContextService {
                 join(ctx.educationHighlights()),
                 join(ctx.jobRequirements()),
                 join(ctx.focusTopics()),
-                ctx.targetQuestions(),
                 ctx.maxMinutes());
     }
 
@@ -103,6 +109,10 @@ public class InterviewContextService {
     public InterviewContext fallback(int targetQuestions) {
         return new InterviewContext(LANGUAGE, aiConfig.getLiveMaxMinutes(), targetQuestions,
                 "", List.of(), List.of(), List.of(), List.of(), List.of());
+    }
+
+    public int defaultMaxMinutes() {
+        return aiConfig.getLiveMaxMinutes();
     }
 
     private List<String> skillsOf(UserCv cv) {

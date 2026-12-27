@@ -149,22 +149,20 @@ class ServicePackageServiceImplTest {
     @Test
     @DisplayName("Cap nhat day du cac truong cua goi")
     void update_persistsAllFields() {
-        // Arrange: doi mo ta, thoi han, gioi han tin va danh sach quyen loi
+        // Arrange: doi mo ta, thoi han va danh sach quyen loi
         ServicePackage existing = pkg(true);
         when(servicePackageRepository.findById(PACKAGE_ID)).thenReturn(Optional.of(existing));
         ServicePackageRequest request = request("Goi Pro");
         request.setDescription("Mo ta moi");
         request.setDurationDays(60);
-        request.setJobPostLimit(20);
         request.setFeatures(List.of("Uu tien hien thi"));
 
         // Act
         ServicePackageResponse response = service.update(PACKAGE_ID, request);
 
-        // Assert: ca 4 truong deu duoc cap nhat va tra ve
+        // Assert: ca 3 truong deu duoc cap nhat va tra ve
         assertThat(response.getDescription()).isEqualTo("Mo ta moi");
         assertThat(response.getDurationDays()).isEqualTo(60);
-        assertThat(response.getJobPostLimit()).isEqualTo(20);
         assertThat(response.getFeatures()).containsExactly("Uu tien hien thi");
     }
 
@@ -250,7 +248,6 @@ class ServicePackageServiceImplTest {
         request.setDescription("Mo ta");
         request.setPrice(299_000L);
         request.setDurationDays(30);
-        request.setJobPostLimit(10);
         request.setFeatures(List.of("Khong gioi han", "Ho tro 24/7"));
         return request;
     }
@@ -262,7 +259,6 @@ class ServicePackageServiceImplTest {
                 .description("Mo ta")
                 .price(299_000L)
                 .durationDays(30)
-                .jobPostLimit(10)
                 .features(List.of("Khong gioi han"))
                 .active(active)
                 .build();

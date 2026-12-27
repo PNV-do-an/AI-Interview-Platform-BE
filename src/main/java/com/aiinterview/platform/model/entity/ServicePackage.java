@@ -33,10 +33,6 @@ public class ServicePackage {
     @Column(nullable = false)
     private Integer durationDays;
 
-    /** Số tin tuyển dụng được đăng trong thời hạn gói */
-    @Column(nullable = false)
-    private Integer jobPostLimit;
-
     @ElementCollection
     @CollectionTable(name = "service_package_features", joinColumns = @JoinColumn(name = "package_id"))
     @Column(name = "feature", length = 500)

@@ -44,6 +44,10 @@ public class MatchingServiceImpl implements MatchingService {
         for (User candidate : candidates) {
             Optional<CandidateProfile> profileOpt = candidateProfileRepository.findByUser(candidate);
             CandidateProfile profile = profileOpt.orElse(null);
+            // Candidate turned off "open to work": hide from recruiter suggestions.
+            if (profile != null && Boolean.FALSE.equals(profile.getOpenToWork())) {
+                continue;
+            }
             List<String> candidateSkills = splitSkills(profile != null ? profile.getSkills() : null);
             List<String> matched = requiredSkills.stream()
                     .filter(rs -> candidateSkills.stream().anyMatch(cs -> cs.equals(rs)))

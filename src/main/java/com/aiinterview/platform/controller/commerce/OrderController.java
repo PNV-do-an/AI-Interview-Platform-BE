@@ -24,9 +24,9 @@ public class OrderController {
     private final OrderService orderService;
     private final UserRepository userRepository;
 
-    /** POST /api/v1/orders — nhà tuyển dụng tạo đơn hàng cho gói dịch vụ */
+    /** POST /api/v1/orders — ứng viên tạo đơn hàng cho gói dịch vụ */
     @PostMapping
-    @PreAuthorize("hasAnyRole('INTERVIEWER', 'ADMIN', 'STAFF')")
+    @PreAuthorize("hasAnyRole('USER', 'ADMIN', 'STAFF')")
     public ResponseEntity<ApiResponse<OrderResponse>> create(@Valid @RequestBody OrderRequest request) {
         User buyer = SecurityUtils.getCurrentUser(userRepository);
         return ResponseEntity.ok(ApiResponse.success(orderService.createOrder(buyer, request)));
@@ -34,7 +34,7 @@ public class OrderController {
 
     /** GET /api/v1/orders/my — lịch sử đơn hàng của tôi */
     @GetMapping("/my")
-    @PreAuthorize("hasAnyRole('INTERVIEWER', 'ADMIN', 'STAFF')")
+    @PreAuthorize("hasAnyRole('USER', 'INTERVIEWER', 'ADMIN', 'STAFF')")
     public ResponseEntity<ApiResponse<List<OrderResponse>>> getMyOrders() {
         User buyer = SecurityUtils.getCurrentUser(userRepository);
         return ResponseEntity.ok(ApiResponse.success(orderService.getMyOrders(buyer)));
@@ -42,7 +42,7 @@ public class OrderController {
 
     /** GET /api/v1/orders/{id} — chi tiết đơn hàng (chủ đơn hoặc admin/staff) */
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('INTERVIEWER', 'ADMIN', 'STAFF')")
+    @PreAuthorize("hasAnyRole('USER', 'INTERVIEWER', 'ADMIN', 'STAFF')")
     public ResponseEntity<ApiResponse<OrderResponse>> getOrder(@PathVariable Long id) {
         User currentUser = SecurityUtils.getCurrentUser(userRepository);
         return ResponseEntity.ok(ApiResponse.success(orderService.getOrder(currentUser, id)));
@@ -50,7 +50,7 @@ public class OrderController {
 
     /** POST /api/v1/orders/{id}/cancel — hủy đơn chờ thanh toán */
     @PostMapping("/{id}/cancel")
-    @PreAuthorize("hasAnyRole('INTERVIEWER', 'ADMIN', 'STAFF')")
+    @PreAuthorize("hasAnyRole('USER', 'INTERVIEWER', 'ADMIN', 'STAFF')")
     public ResponseEntity<ApiResponse<OrderResponse>> cancel(@PathVariable Long id) {
         User buyer = SecurityUtils.getCurrentUser(userRepository);
         return ResponseEntity.ok(ApiResponse.success(orderService.cancel(buyer, id)));

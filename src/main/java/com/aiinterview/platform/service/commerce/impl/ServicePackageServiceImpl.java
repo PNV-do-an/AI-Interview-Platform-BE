@@ -5,6 +5,7 @@ import com.aiinterview.platform.common.exception.ResourceNotFoundException;
 import com.aiinterview.platform.model.dto.request.ServicePackageRequest;
 import com.aiinterview.platform.model.dto.response.ServicePackageResponse;
 import com.aiinterview.platform.model.entity.ServicePackage;
+import com.aiinterview.platform.model.entity.User;
 import com.aiinterview.platform.model.repository.OrderRepository;
 import com.aiinterview.platform.model.repository.ServicePackageRepository;
 import com.aiinterview.platform.service.commerce.ServicePackageService;
@@ -12,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -42,6 +44,21 @@ public class ServicePackageServiceImpl implements ServicePackageService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public ServicePackageResponse current(User user) {
+        LocalDateTime now = LocalDateTime.now();
+        ServicePackage owned = user.getServicePackage();
+        LocalDateTime expiresAt = user.getServicePackageExpiresAt();
+        if (owned != null && (expiresAt == null || expiresAt.isAfter(now))) {
+            return ServicePackageResponse.from(owned, expiresAt);
+        }
+        return servicePackageRepository.findByActiveTrueOrderByPriceAsc().stream()
+                .findFirst()
+                .map(ServicePackageResponse::from)
+                .orElse(null);
+    }
+
+    @Override
     @Transactional
     public ServicePackageResponse create(ServicePackageRequest request) {
         if (servicePackageRepository.existsByName(request.getName().trim())) {
@@ -52,7 +69,6 @@ public class ServicePackageServiceImpl implements ServicePackageService {
                 .description(request.getDescription())
                 .price(request.getPrice())
                 .durationDays(request.getDurationDays())
-                .jobPostLimit(request.getJobPostLimit())
                 .features(request.getFeatures() != null ? new ArrayList<>(request.getFeatures()) : new ArrayList<>())
                 .active(true)
                 .build();
@@ -71,7 +87,6 @@ public class ServicePackageServiceImpl implements ServicePackageService {
         pkg.setDescription(request.getDescription());
         pkg.setPrice(request.getPrice());
         pkg.setDurationDays(request.getDurationDays());
-        pkg.setJobPostLimit(request.getJobPostLimit());
         pkg.setFeatures(request.getFeatures() != null ? new ArrayList<>(request.getFeatures()) : new ArrayList<>());
         return ServicePackageResponse.from(servicePackageRepository.save(pkg));
     }

@@ -46,6 +46,17 @@ public class User implements UserDetails {
     @Builder.Default
     private InterviewPlan interviewPlan = InterviewPlan.FREE;
 
+    /** Candidate service package bought through an order. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "service_package_id")
+    private ServicePackage servicePackage;
+
+    @Column(name = "service_package_started_at")
+    private LocalDateTime servicePackageStartedAt;
+
+    @Column(name = "service_package_expires_at")
+    private LocalDateTime servicePackageExpiresAt;
+
     /** Account is enabled (active). false = Inactive */
     @Column(nullable = false)
     @Builder.Default

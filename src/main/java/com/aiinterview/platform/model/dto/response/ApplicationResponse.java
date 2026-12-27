@@ -23,6 +23,7 @@ public class ApplicationResponse {
     private Integer score;
     private String feedback;
     private String coverLetter;
+    private String cvFileName;
     private SlotResponse slot;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -41,6 +42,7 @@ public class ApplicationResponse {
                 .score(application.getScore())
                 .feedback(application.getFeedback())
                 .coverLetter(application.getCoverLetter())
+                .cvFileName(application.getCvFileName())
                 .slot(application.getSlot() != null ? SlotResponse.from(application.getSlot()) : null)
                 .createdAt(application.getCreatedAt())
                 .updatedAt(application.getUpdatedAt())

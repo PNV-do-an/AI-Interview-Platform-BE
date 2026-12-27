@@ -32,6 +32,8 @@ public class InterviewSessionResponse {
     private int maxAnswerSeconds;
     /** Admin có bật nhận dạng giọng nói cho phòng phỏng vấn hay không. */
     private boolean sttEnabled;
+    /** Thời lượng AI Live đã chốt khi tạo phiên (không thay đổi theo gói sau đó). */
+    private Integer liveMaxMinutes;
 
     public static InterviewSessionResponse from(InterviewSession s, int answeredCount) {
         // Phiên cũ trước khi có cột questionCount mang giá trị mặc định 5; khi phiên đã có danh

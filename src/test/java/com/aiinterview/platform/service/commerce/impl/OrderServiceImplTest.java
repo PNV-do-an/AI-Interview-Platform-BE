@@ -360,7 +360,6 @@ class OrderServiceImplTest {
                 .name("Goi Pro")
                 .price(299_000L)
                 .durationDays(30)
-                .jobPostLimit(10)
                 .active(active)
                 .build();
     }
