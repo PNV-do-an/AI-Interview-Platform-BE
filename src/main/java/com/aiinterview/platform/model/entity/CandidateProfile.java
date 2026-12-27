@@ -34,6 +34,26 @@ public class CandidateProfile {
 
     private String cvFileName;
 
+    /** Candidate is ready to receive interview invitations. */
+    @Builder.Default
+    private Boolean openToWork = true;
+
+    /** Number of times a recruiter or admin opened a candidate application detail. */
+    @Builder.Default
+    private Integer profileViews = 0;
+
+    /** JSON array of CandidateWorkExperienceDto. */
+    @Column(name = "work_experiences", columnDefinition = "TEXT")
+    private String workExperiences;
+
+    /** JSON array of CandidateEducationDto. */
+    @Column(columnDefinition = "TEXT")
+    private String educations;
+
+    /** JSON array of CandidateCertificationDto. */
+    @Column(name = "certifications", columnDefinition = "TEXT")
+    private String certifications;
+
     private LocalDateTime updatedAt;
 
     @PrePersist

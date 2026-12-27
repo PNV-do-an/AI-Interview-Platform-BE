@@ -1,6 +1,7 @@
 package com.aiinterview.platform.service.job.impl;
 
 import com.aiinterview.platform.common.exception.BadRequestException;
+import com.aiinterview.platform.common.exception.ForbiddenException;
 import com.aiinterview.platform.common.exception.ResourceNotFoundException;
 import com.aiinterview.platform.model.dto.request.ApplyJobRequest;
 import com.aiinterview.platform.model.dto.request.BookSlotRequest;
@@ -10,6 +11,7 @@ import com.aiinterview.platform.model.dto.response.ApplicationFunnelResponse;
 import com.aiinterview.platform.model.dto.response.ApplicationResponse;
 import com.aiinterview.platform.model.dto.response.ApplicationStatusTimelineEntry;
 import com.aiinterview.platform.model.entity.Application;
+import com.aiinterview.platform.model.entity.ApplicationCv;
 import com.aiinterview.platform.model.entity.ApplicationStatusHistory;
 import com.aiinterview.platform.model.entity.InterviewSlot;
 import com.aiinterview.platform.model.entity.JobDescription;
@@ -17,8 +19,10 @@ import com.aiinterview.platform.model.entity.User;
 import com.aiinterview.platform.model.enums.ApplicationStatus;
 import com.aiinterview.platform.model.enums.JobStatus;
 import com.aiinterview.platform.model.enums.Role;
+import com.aiinterview.platform.model.repository.ApplicationCvRepository;
 import com.aiinterview.platform.model.repository.ApplicationRepository;
 import com.aiinterview.platform.model.repository.ApplicationStatusHistoryRepository;
+import com.aiinterview.platform.model.repository.CandidateProfileRepository;
 import com.aiinterview.platform.model.repository.InterviewSlotRepository;
 import com.aiinterview.platform.model.repository.JobDescriptionRepository;
 import com.aiinterview.platform.model.repository.UserRepository;
@@ -32,7 +36,9 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -54,7 +60,9 @@ public class ApplicationServiceImpl implements ApplicationService {
             ApplicationStatus.ACCEPTED);
 
     private final ApplicationRepository applicationRepository;
+    private final ApplicationCvRepository applicationCvRepository;
     private final ApplicationStatusHistoryRepository historyRepository;
+    private final CandidateProfileRepository candidateProfileRepository;
     private final JobDescriptionRepository jobRepository;
     private final InterviewSlotRepository slotRepository;
     private final UserRepository userRepository;
@@ -63,6 +71,58 @@ public class ApplicationServiceImpl implements ApplicationService {
     @Override
     @Transactional
     public ApplicationResponse apply(Long jobId, ApplyJobRequest request) {
+        return applyInternal(jobId, request == null ? null : request.getCoverLetter(), null, null);
+    }
+
+    @Override
+    @Transactional
+    public ApplicationResponse applyWithCv(Long jobId, String coverLetter, MultipartFile file) {
+        if (file == null || file.isEmpty() || file.getSize() > 5L * 1024 * 1024) {
+            throw new BadRequestException("CV phải là tệp PDF hoặc TXT không rỗng, tối đa 5 MB");
+        }
+        String original = file.getOriginalFilename();
+        String name = original == null ? "" : original.replace('\\', '/');
+        name = name.substring(name.lastIndexOf('/') + 1).trim();
+        if (name.isBlank() || name.length() > 255 || name.chars().anyMatch(Character::isISOControl)
+                || !(name.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf")
+                || name.toLowerCase(java.util.Locale.ROOT).endsWith(".txt"))) {
+            throw new BadRequestException("Chỉ hỗ trợ CV định dạng PDF hoặc TXT");
+        }
+        String type = name.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf")
+                ? "application/pdf" : "text/plain";
+        byte[] content;
+        try {
+            content = file.getBytes();
+        } catch (IOException e) {
+            throw new BadRequestException("Không đọc được tệp CV");
+        }
+        if (content.length == 0 || content.length > 5L * 1024 * 1024
+                || ("application/pdf".equals(type)
+                && !new String(content, 0, Math.min(content.length, 5), java.nio.charset.StandardCharsets.US_ASCII)
+                        .equals("%PDF-"))) {
+            throw new BadRequestException("Tệp CV không hợp lệ hoặc vượt quá 5 MB");
+        }
+        return applyInternal(jobId, coverLetter, new ApplicationCv(null, type, content), name);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ApplicationCvDownload downloadCv(Long applicationId) {
+        User current = SecurityUtils.getCurrentUser(userRepository);
+        Application application = applicationRepository.findById(applicationId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn ứng tuyển"));
+        boolean own = application.getCandidate().getId().equals(current.getId());
+        boolean employer = application.getJob().getEmployer().getId().equals(current.getId());
+        boolean staff = current.getRole() == Role.ROLE_ADMIN || current.getRole() == Role.ROLE_STAFF;
+        if (!own && !employer && !staff) {
+            throw new ForbiddenException("Bạn không có quyền xem CV của đơn ứng tuyển này");
+        }
+        ApplicationCv cv = applicationCvRepository.findById(applicationId)
+                .orElseThrow(() -> new ResourceNotFoundException("Đơn ứng tuyển không có CV đính kèm"));
+        return new ApplicationCvDownload(application.getCvFileName(), cv.getContentType(), cv.getContent());
+    }
+
+    private ApplicationResponse applyInternal(Long jobId, String coverLetter, ApplicationCv cv, String cvFileName) {
         User candidate = SecurityUtils.getCurrentUser(userRepository);
         JobDescription job = jobRepository.findByIdAndDeletedAtIsNull(jobId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tin tuyển dụng với id: " + jobId));
@@ -77,10 +137,15 @@ public class ApplicationServiceImpl implements ApplicationService {
         Application application = Application.builder()
                 .candidate(candidate)
                 .job(job)
-                .coverLetter(request != null ? request.getCoverLetter() : null)
+                .coverLetter(coverLetter)
+                .cvFileName(cvFileName)
                 .status(ApplicationStatus.PENDING)
                 .build();
         Application saved = applicationRepository.save(application);
+        if (cv != null) {
+            cv.setApplicationId(saved.getId());
+            applicationCvRepository.save(cv);
+        }
         recordHistory(saved, null, ApplicationStatus.PENDING, candidate, null);
         try {
             emailService.sendApplicationReceivedEmail(
@@ -92,6 +157,7 @@ public class ApplicationServiceImpl implements ApplicationService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Page<ApplicationResponse> getMyApplications(int page, int size) {
         User candidate = SecurityUtils.getCurrentUser(userRepository);
         PageRequest pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
@@ -123,6 +189,7 @@ public class ApplicationServiceImpl implements ApplicationService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Page<ApplicationResponse> getJobApplications(Long jobId, int page, int size) {
         JobDescription job = findOwnedJobOrThrow(jobId);
         PageRequest pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
@@ -329,7 +396,7 @@ public class ApplicationServiceImpl implements ApplicationService {
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional
     public ApplicationDetailResponse getApplicationDetail(Long applicationId) {
         User current = SecurityUtils.getCurrentUser(userRepository);
         Application application = applicationRepository.findById(applicationId)
@@ -340,6 +407,10 @@ public class ApplicationServiceImpl implements ApplicationService {
         boolean isStaff = current.getRole() == Role.ROLE_ADMIN || current.getRole() == Role.ROLE_STAFF;
         if (!isCandidate && !isEmployer && !isStaff) {
             throw new BadRequestException("Bạn không có quyền xem chi tiết đơn ứng tuyển này");
+        }
+        // Recruiter/admin opening the application is a real profile view of the candidate.
+        if (isEmployer || isStaff) {
+            candidateProfileRepository.incrementProfileViews(application.getCandidate().getId());
         }
 
         // BR-09: ghi chú nội bộ và danh tính người thao tác chỉ phía tuyển dụng được thấy.

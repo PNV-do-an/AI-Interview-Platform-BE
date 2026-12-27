@@ -13,8 +13,14 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ContentDisposition;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.nio.charset.StandardCharsets;
 
 @RestController
 @RequestMapping("/api/v1/applications")
@@ -29,6 +35,29 @@ public class ApplicationController {
     public ResponseEntity<ApiResponse<ApplicationResponse>> apply(
             @PathVariable Long jobId, @RequestBody(required = false) ApplyJobRequest request) {
         return ResponseEntity.ok(ApiResponse.success("Ứng tuyển thành công", applicationService.apply(jobId, request)));
+    }
+
+    /** CV được lưu theo từng đơn, không thay thế CV hồ sơ của ứng viên. */
+    @PostMapping(value = "/jobs/{jobId}/with-cv", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasRole('USER')")
+    public ResponseEntity<ApiResponse<ApplicationResponse>> applyWithCv(
+            @PathVariable Long jobId,
+            @RequestParam(value = "coverLetter", required = false) String coverLetter,
+            @RequestParam("file") MultipartFile file) {
+        return ResponseEntity.ok(ApiResponse.success("Ứng tuyển thành công",
+                applicationService.applyWithCv(jobId, coverLetter, file)));
+    }
+
+    @GetMapping("/{id}/cv")
+    @PreAuthorize("hasAnyRole('USER','INTERVIEWER','ADMIN','STAFF')")
+    public ResponseEntity<byte[]> downloadCv(@PathVariable Long id) {
+        var cv = applicationService.downloadCv(id);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename(cv.fileName(), StandardCharsets.UTF_8).build().toString())
+                .header("X-Content-Type-Options", "nosniff")
+                .contentType(MediaType.parseMediaType(cv.contentType()))
+                .body(cv.content());
     }
 
     /** GET /api/v1/applications/my — candidate's own applications */

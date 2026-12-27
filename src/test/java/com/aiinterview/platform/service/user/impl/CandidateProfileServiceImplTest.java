@@ -1,6 +1,9 @@
 package com.aiinterview.platform.service.user.impl;
 
 import com.aiinterview.platform.common.exception.ResourceNotFoundException;
+import com.aiinterview.platform.model.dto.CandidateCertificationDto;
+import com.aiinterview.platform.model.dto.CandidateEducationDto;
+import com.aiinterview.platform.model.dto.CandidateWorkExperienceDto;
 import com.aiinterview.platform.model.dto.request.CandidateProfileRequest;
 import com.aiinterview.platform.model.dto.response.CandidateProfileResponse;
 import com.aiinterview.platform.model.entity.CandidateProfile;
@@ -16,6 +19,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -181,6 +185,56 @@ class CandidateProfileServiceImplTest {
 
         // Assert: co gia tri thi ghi de binh thuong
         assertThat(response.getCvFileName()).isEqualTo("cv-moi.pdf");
+    }
+
+    @Test
+    @DisplayName("PUT luu open-to-work, kinh nghiem, hoc van va chung chi roi doc lai day du")
+    void updateMyProfile_persistsFeatureBlocks() {
+        // Arrange: ho so cu chua co du lieu cho cac khoi moi
+        signIn(candidate);
+        CandidateProfile existing = CandidateProfile.builder().id(PROFILE_ID).user(candidate).build();
+        when(profileRepository.findByUser(candidate)).thenReturn(Optional.of(existing));
+        CandidateProfileRequest request = request();
+        request.setOpenToWork(false);
+        request.setWorkExperiences(List.of(CandidateWorkExperienceDto.builder()
+                .role("Frontend Engineer").company("Tech Corp")
+                .startDate("01/2023").endDate("").description("Xay dung UI").build()));
+        request.setEducations(List.of(CandidateEducationDto.builder()
+                .degree("Cu nhan CNTT").school("Dai hoc Bach khoa").period("2016 - 2020").build()));
+        request.setCertifications(List.of(CandidateCertificationDto.builder()
+                .name("AWS Certified Developer").issuer("Amazon").issuedAt("2023").build()));
+
+        // Act
+        CandidateProfileResponse response = service.updateMyProfile(request);
+
+        // Assert: response tra ve dung cac list da luu
+        assertThat(response.getOpenToWork()).isFalse();
+        assertThat(response.getWorkExperiences()).hasSize(1);
+        assertThat(response.getWorkExperiences().get(0).getRole()).isEqualTo("Frontend Engineer");
+        assertThat(response.getEducations()).extracting(CandidateEducationDto::getSchool)
+                .containsExactly("Dai hoc Bach khoa");
+        assertThat(response.getCertifications()).extracting(CandidateCertificationDto::getName)
+                .containsExactly("AWS Certified Developer");
+        assertThat(response.getProfileViews()).isZero();
+    }
+
+    @Test
+    @DisplayName("PUT khong gui list moi thi giu nguyen du lieu cu")
+    void updateMyProfile_nullLists_keepExisting() {
+        // Arrange: ho so da co kinh nghiem
+        signIn(candidate);
+        CandidateProfile existing = CandidateProfile.builder()
+                .id(PROFILE_ID).user(candidate)
+                .workExperiences("[{\"role\":\"Dev\",\"company\":\"Old Co\"}]")
+                .openToWork(true).build();
+        when(profileRepository.findByUser(candidate)).thenReturn(Optional.of(existing));
+
+        // Act: request cu chi gui cac field cu, khong gui list moi
+        CandidateProfileResponse response = service.updateMyProfile(request());
+
+        // Assert: list cu khong bi xoa
+        assertThat(response.getWorkExperiences()).hasSize(1);
+        assertThat(response.getWorkExperiences().get(0).getCompany()).isEqualTo("Old Co");
     }
 
     @Test

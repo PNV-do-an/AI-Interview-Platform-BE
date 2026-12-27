@@ -108,45 +108,48 @@ public class DataInitializer implements ApplicationRunner {
 
         List<ServicePackage> packages = List.of(
                 ServicePackage.builder()
-                        .name("Cơ bản")
-                        .description("Dành cho doanh nghiệp nhỏ mới bắt đầu tuyển dụng.")
-                        .price(499_000L)
+                        .name("Gói 1 – Free")
+                        .description("Thu hút người dùng · Dành cho người mới trải nghiệm")
+                        .price(0L)
                         .durationDays(30)
-                        .jobPostLimit(3)
                         .features(List.of(
-                                "Đăng tối đa 3 tin tuyển dụng",
-                                "Nhận hồ sơ ứng tuyển không giới hạn",
-                                "Gợi ý ứng viên phù hợp bằng AI",
-                                "Hỗ trợ qua email"))
+                                "1 lượt phỏng vấn AI miễn phí",
+                                "5 phút phỏng vấn AI Live",
+                                "Chỉ sử dụng câu hỏi dễ",
+                                "Báo cáo kết quả cơ bản",
+                                "Xem danh sách mentor",
+                                "Không bao gồm đặt lịch mentor miễn phí"))
                         .active(true)
                         .build(),
                 ServicePackage.builder()
-                        .name("Chuyên nghiệp")
-                        .description("Dành cho doanh nghiệp cần tuyển nhanh với công cụ AI mạnh hơn.")
-                        .price(1_299_000L)
+                        .name("Gói 2 – Pro")
+                        .description("Gói chủ lực · Gói trả trước dành cho sinh viên")
+                        .price(99_000L)
                         .durationDays(30)
-                        .jobPostLimit(10)
                         .features(List.of(
-                                "Đăng tối đa 10 tin tuyển dụng",
-                                "Tin được ưu tiên hiển thị",
-                                "Phỏng vấn thử AI 20 lượt/tháng",
-                                "Phân tích CV ứng viên bằng AI",
-                                "Hỗ trợ ưu tiên 24/7"))
+                                "10 lượt phỏng vấn AI",
+                                "15 phút phỏng vấn AI Live",
+                                "Câu hỏi dễ, trung bình và khó",
+                                "Báo cáo phân tích chi tiết",
+                                "Lưu lịch sử phỏng vấn",
+                                "Gợi ý cải thiện câu trả lời",
+                                "Hạn sử dụng 30 ngày"))
                         .active(true)
                         .build(),
                 ServicePackage.builder()
-                        .name("Doanh nghiệp")
-                        .description("Gói toàn diện cho doanh nghiệp tuyển dụng quy mô lớn.")
-                        .price(2_999_000L)
-                        .durationDays(90)
-                        .jobPostLimit(50)
+                        .name("Gói 3 – Premium")
+                        .description("Cao cấp · Dành cho người chuẩn bị ứng tuyển")
+                        .price(299_000L)
+                        .durationDays(60)
                         .features(List.of(
-                                "Đăng tối đa 50 tin tuyển dụng",
-                                "Tin nổi bật trang chủ",
-                                "Phỏng vấn thử AI không giới hạn",
-                                "Phân tích CV & thư xin việc AI",
-                                "Quản lý đội ngũ phỏng vấn",
-                                "Chuyên viên hỗ trợ riêng"))
+                                "30 lượt phỏng vấn AI",
+                                "30 phút phỏng vấn AI Live",
+                                "Toàn bộ cấp độ câu hỏi",
+                                "Báo cáo phân tích chuyên sâu",
+                                "Lưu lịch sử và theo dõi tiến độ",
+                                "Ưu tiên mở khóa bộ câu hỏi chuyên ngành",
+                                "Ưu đãi đặt lịch mentor tối đa 5%",
+                                "Hạn sử dụng 60 ngày"))
                         .active(true)
                         .build());
 

@@ -30,7 +30,7 @@ public class PayosController {
     private final UserRepository userRepository;
 
     @PostMapping("/create")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyRole('USER', 'ADMIN', 'STAFF')")
     public ResponseEntity<ApiResponse<PayosCreateResponse>> create(@Valid @RequestBody PayosCreateRequest req) {
         User user = SecurityUtils.getCurrentUser(userRepository);
         PayosCreateResponse response = switch (req.getPurpose()) {

@@ -37,6 +37,10 @@ public class Application {
     @Column(columnDefinition = "TEXT")
     private String coverLetter;
 
+    /** Tên tệp tại thời điểm nộp; nội dung tách sang application_cvs để danh sách không tải blob. */
+    @Column(name = "cv_file_name")
+    private String cvFileName;
+
     /** Mentor/employer evaluation after interview */
     private Integer score;
 

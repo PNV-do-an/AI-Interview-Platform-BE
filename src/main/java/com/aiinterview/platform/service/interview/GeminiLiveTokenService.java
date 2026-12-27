@@ -53,12 +53,18 @@ public class GeminiLiveTokenService {
     }
 
     public LiveSessionTokenResponse mint(String systemInstruction) {
+        return mint(systemInstruction, aiConfig.getLiveMaxMinutes());
+    }
+
+    public LiveSessionTokenResponse mint(String systemInstruction, int maxMinutes) {
+        int effectiveMaxMinutes = maxMinutes > 0 ? maxMinutes : aiConfig.getLiveMaxMinutes();
         String apiKey = resolveApiKey();
         String model = normalizeModel(aiConfig.getLiveModel());
         Map<String, Object> setup = buildSetup(model, systemInstruction);
 
         Instant now = Instant.now();
-        Instant expiresAt = now.plus(aiConfig.getLiveTokenTtlMinutes(), ChronoUnit.MINUTES);
+        long ttlMinutes = Math.max(aiConfig.getLiveTokenTtlMinutes(), effectiveMaxMinutes + 5L);
+        Instant expiresAt = now.plus(ttlMinutes, ChronoUnit.MINUTES);
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("uses", 1);
@@ -85,7 +91,7 @@ public class GeminiLiveTokenService {
                     .websocketUrl(websocketUrl())
                     .voiceName(aiConfig.getLiveVoice())
                     .language(InterviewContextService.LANGUAGE)
-                    .maxMinutes(aiConfig.getLiveMaxMinutes())
+                    .maxMinutes(effectiveMaxMinutes)
                     .expiresAt(expiresAt)
                     .setup(setup)
                     .build();

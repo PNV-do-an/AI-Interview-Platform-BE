@@ -1,6 +1,7 @@
 package com.aiinterview.platform.service.job.impl;
 
 import com.aiinterview.platform.common.exception.BadRequestException;
+import com.aiinterview.platform.common.exception.ForbiddenException;
 import com.aiinterview.platform.common.exception.ResourceNotFoundException;
 import com.aiinterview.platform.model.dto.request.ApplyJobRequest;
 import com.aiinterview.platform.model.dto.request.BookSlotRequest;
@@ -9,6 +10,7 @@ import com.aiinterview.platform.model.dto.response.ApplicationDetailResponse;
 import com.aiinterview.platform.model.dto.response.ApplicationFunnelResponse;
 import com.aiinterview.platform.model.dto.response.ApplicationResponse;
 import com.aiinterview.platform.model.entity.Application;
+import com.aiinterview.platform.model.entity.ApplicationCv;
 import com.aiinterview.platform.model.entity.ApplicationStatusHistory;
 import com.aiinterview.platform.model.entity.InterviewSlot;
 import com.aiinterview.platform.model.entity.JobDescription;
@@ -17,7 +19,9 @@ import com.aiinterview.platform.model.enums.ApplicationStatus;
 import com.aiinterview.platform.model.enums.JobStatus;
 import com.aiinterview.platform.model.enums.Role;
 import com.aiinterview.platform.model.repository.ApplicationRepository;
+import com.aiinterview.platform.model.repository.ApplicationCvRepository;
 import com.aiinterview.platform.model.repository.ApplicationStatusHistoryRepository;
+import com.aiinterview.platform.model.repository.CandidateProfileRepository;
 import com.aiinterview.platform.model.repository.InterviewSlotRepository;
 import com.aiinterview.platform.model.repository.JobDescriptionRepository;
 import com.aiinterview.platform.model.repository.UserRepository;
@@ -29,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.mock.web.MockMultipartFile;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -59,7 +64,9 @@ class ApplicationServiceImplTest {
 
     private ApplicationServiceImpl service;
     private ApplicationRepository applicationRepository;
+    private ApplicationCvRepository applicationCvRepository;
     private ApplicationStatusHistoryRepository historyRepository;
+    private CandidateProfileRepository candidateProfileRepository;
     private JobDescriptionRepository jobRepository;
     private InterviewSlotRepository slotRepository;
     private UserRepository userRepository;
@@ -72,15 +79,17 @@ class ApplicationServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        // 6 phu thuoc -> tao mock va service bang tay
+        // Tao mock va service bang tay
         applicationRepository = mock(ApplicationRepository.class);
+        applicationCvRepository = mock(ApplicationCvRepository.class);
         historyRepository = mock(ApplicationStatusHistoryRepository.class);
+        candidateProfileRepository = mock(CandidateProfileRepository.class);
         jobRepository = mock(JobDescriptionRepository.class);
         slotRepository = mock(InterviewSlotRepository.class);
         userRepository = mock(UserRepository.class);
         emailService = mock(EmailService.class);
-        service = new ApplicationServiceImpl(applicationRepository, historyRepository, jobRepository,
-                slotRepository, userRepository, emailService);
+        service = new ApplicationServiceImpl(applicationRepository, applicationCvRepository, historyRepository, candidateProfileRepository,
+                jobRepository, slotRepository, userRepository, emailService);
 
         // 4 danh tinh: chu tin, ung vien, chu tin khac (de test ownership), admin
         employer = user(10L, "employer@example.com", "Employer User", Role.ROLE_INTERVIEWER);
@@ -160,6 +169,65 @@ class ApplicationServiceImplTest {
         assertThat(history.getValue().getFromStatus()).isNull();
         assertThat(history.getValue().getToStatus()).isEqualTo("PENDING");
         assertThat(history.getValue().getActor()).isEqualTo(candidate);
+    }
+
+    @Test
+    void applyingWithCvStoresItsOwnFileAndKeepsMetadataOnApplication() {
+        signIn(candidate);
+        givenJob(JobStatus.OPEN);
+        when(applicationRepository.save(any(Application.class))).thenAnswer(invocation -> {
+            Application application = invocation.getArgument(0);
+            application.setId(APPLICATION_ID);
+            return application;
+        });
+        byte[] pdf = "%PDF-1.4\nCV".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+
+        ApplicationResponse response = service.applyWithCv(JOB_ID, "Xin chào",
+                new MockMultipartFile("file", "cv.pdf", "application/pdf", pdf));
+
+        assertThat(response.getCvFileName()).isEqualTo("cv.pdf");
+        ArgumentCaptor<ApplicationCv> savedCv = ArgumentCaptor.forClass(ApplicationCv.class);
+        verify(applicationCvRepository).save(savedCv.capture());
+        assertThat(savedCv.getValue().getApplicationId()).isEqualTo(APPLICATION_ID);
+        assertThat(savedCv.getValue().getContent()).isEqualTo(pdf);
+    }
+
+    @Test
+    void rejectsInvalidCvWithoutCreatingAnApplication() {
+        signIn(candidate);
+        assertThatThrownBy(() -> service.applyWithCv(JOB_ID, null,
+                new MockMultipartFile("file", "cv.pdf", "application/pdf", "not a pdf".getBytes())))
+                .isInstanceOf(BadRequestException.class);
+        verifyNoInteractions(applicationRepository, applicationCvRepository);
+    }
+
+    @Test
+    void preventsUnrelatedEmployerFromDownloadingAnApplicationCv() {
+        signIn(otherEmployer);
+        Application application = givenApplication(ApplicationStatus.PENDING, null);
+        when(applicationRepository.findById(APPLICATION_ID)).thenReturn(Optional.of(application));
+
+        assertThatThrownBy(() -> service.downloadCv(APPLICATION_ID))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessageContaining("quyền");
+        verifyNoInteractions(applicationCvRepository);
+    }
+
+    @Test
+    void allowsJobOwnerToDownloadTheSubmittedCv() {
+        signIn(employer);
+        Application application = givenApplication(ApplicationStatus.PENDING, null);
+        application.setCvFileName("cv.pdf");
+        byte[] pdf = "%PDF-1.4\nCV".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        when(applicationRepository.findById(APPLICATION_ID)).thenReturn(Optional.of(application));
+        when(applicationCvRepository.findById(APPLICATION_ID)).thenReturn(Optional.of(
+                ApplicationCv.builder().applicationId(APPLICATION_ID)
+                        .contentType("application/pdf").content(pdf).build()));
+
+        var result = service.downloadCv(APPLICATION_ID);
+
+        assertThat(result.fileName()).isEqualTo("cv.pdf");
+        assertThat(result.content()).isEqualTo(pdf);
     }
 
     @Test
@@ -378,6 +446,8 @@ class ApplicationServiceImplTest {
 
         // Assert: candidate thay lich su nhung note noi bo va actor bi an (null)
         assertThat(asCandidate.getStatusHistory()).hasSize(1);
+        assertThat(asCandidate.getStatusHistory().get(0).getToStatus()).isEqualTo("SHORTLISTED");
+        assertThat(asCandidate.getStatusHistory().get(0).getActedAt()).isEqualTo(row.getActedAt());
         assertThat(asCandidate.getStatusHistory().get(0).getNote()).isNull();
         assertThat(asCandidate.getStatusHistory().get(0).getActorId()).isNull();
 
@@ -388,6 +458,8 @@ class ApplicationServiceImplTest {
         // Assert: employer thay day du note + actorId (de doi soat noi bo)
         assertThat(asEmployer.getStatusHistory().get(0).getNote()).isEqualTo("Ung vien tot nhung luong cao");
         assertThat(asEmployer.getStatusHistory().get(0).getActorId()).isEqualTo(employer.getId());
+        // Assert: chi luot xem cua employer tinh la 1 luot xem ho so
+        verify(candidateProfileRepository, times(1)).incrementProfileViews(candidate.getId());
     }
 
     @Test

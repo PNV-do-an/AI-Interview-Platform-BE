@@ -13,6 +13,7 @@ import com.aiinterview.platform.model.repository.OrderRepository;
 import com.aiinterview.platform.model.repository.ServicePackageRepository;
 import com.aiinterview.platform.service.infra.EmailService;
 import com.aiinterview.platform.service.commerce.OrderService;
+import com.aiinterview.platform.service.commerce.ServicePackageEntitlements;
 import com.aiinterview.platform.model.repository.PayosTransactionRepository;
 import com.aiinterview.platform.model.enums.PayosPurpose;
 import com.aiinterview.platform.service.payment.impl.PayosCancellationClient;
@@ -79,10 +80,21 @@ public class OrderServiceImpl implements OrderService {
         if (order.getStatus() != OrderStatus.PENDING) {
             throw new BadRequestException("Chỉ đơn hàng ở trạng thái chờ thanh toán mới có thể thanh toán");
         }
+        LocalDateTime paidAt = LocalDateTime.now();
         order.setStatus(OrderStatus.PAID);
-        order.setPaidAt(LocalDateTime.now());
+        order.setPaidAt(paidAt);
         order.setPaymentMethod("PAYOS");
         order = orderRepository.save(order);
+
+        // Apply the admin-managed package to the candidate account.
+        if (order.getUser().getRole() == Role.ROLE_USER) {
+            ServicePackage pkg = order.getServicePackage();
+            User buyer = order.getUser();
+            buyer.setServicePackage(pkg);
+            buyer.setServicePackageStartedAt(paidAt);
+            buyer.setServicePackageExpiresAt(ServicePackageEntitlements.expiryFrom(pkg, paidAt));
+            buyer.setInterviewPlan(ServicePackageEntitlements.planFor(pkg));
+        }
 
         // Tien da duoc cong thanh toan thu: mail loi khong duoc rollback trang thai PAID.
         try {
