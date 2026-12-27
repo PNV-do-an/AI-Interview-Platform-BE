@@ -43,7 +43,13 @@ public class GeneratedCvServiceImpl implements GeneratedCvService {
             CvTemplate.builder().id("modern").name("Modern")
                     .description("Bố cục hiện đại, phù hợp IT/Startup").layoutKey("modern").active(true).sortOrder(20).build(),
             CvTemplate.builder().id("minimal").name("Minimal")
-                    .description("Gọn nhẹ, tập trung nội dung").layoutKey("minimal").active(true).sortOrder(30).build()
+                    .description("Gọn nhẹ, tập trung nội dung").layoutKey("minimal").active(true).sortOrder(30).build(),
+            CvTemplate.builder().id("editorial").name("Editorial")
+                    .description("Phong cách tạp chí").layoutKey("editorial").active(true).sortOrder(40).build(),
+            CvTemplate.builder().id("sidebar").name("Sidebar")
+                    .description("Bố cục hai cột").layoutKey("sidebar").active(true).sortOrder(50).build(),
+            CvTemplate.builder().id("executive").name("Executive")
+                    .description("Trang nhã, chuyên nghiệp").layoutKey("executive").active(true).sortOrder(60).build()
     );
 
     private final GeneratedCvRepository generatedCvRepository;

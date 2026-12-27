@@ -22,7 +22,7 @@ import java.util.Set;
 @Slf4j
 public class AdminCvTemplateServiceImpl implements AdminCvTemplateService {
 
-    private static final Set<String> LAYOUT_KEYS = Set.of("classic", "modern", "minimal");
+    private static final Set<String> LAYOUT_KEYS = Set.of("classic", "modern", "minimal", "editorial", "sidebar", "executive");
     private static final int MAX_ID_LENGTH = 50;
 
     private final CvTemplateRepository cvTemplateRepository;
@@ -138,7 +138,7 @@ public class AdminCvTemplateServiceImpl implements AdminCvTemplateService {
             throw new BadRequestException("Layout không được để trống");
         }
         if (!LAYOUT_KEYS.contains(layoutKey.trim().toLowerCase(Locale.ROOT))) {
-            throw new BadRequestException("Layout không hợp lệ. Chỉ nhận classic, modern hoặc minimal");
+            throw new BadRequestException("Layout không hợp lệ. Chỉ nhận classic, modern, minimal, editorial, sidebar hoặc executive");
         }
     }
 

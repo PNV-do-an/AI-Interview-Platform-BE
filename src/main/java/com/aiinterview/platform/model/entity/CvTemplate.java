@@ -27,7 +27,7 @@ public class CvTemplate {
     @Column(name = "description", length = 500)
     private String description;
 
-    /** Layout FE dùng để render preview: classic | modern | minimal. */
+    /** Layout FE dùng để render preview: classic | modern | minimal | editorial | sidebar | executive. */
     @Column(name = "layout_key", length = 50, nullable = false)
     @Builder.Default
     private String layoutKey = "modern";
