@@ -63,7 +63,9 @@ class InterviewContextServiceTest {
 
         String instruction = service.systemInstruction(context, "Backend Developer", "HireMind");
 
-        assertThat(instruction).contains("NVA").contains("Backend Developer").contains("HireMind")
+        assertThat(instruction).contains("Chào bạn, tôi là NVA đến từ AI Interview.")
+                .contains("Backend Developer").contains("Vị trí: Backend Developer tại HireMind.")
+                .doesNotContain("NVA từ HireMind", "nhà tuyển dụng AI của HireMind")
                 .contains("Ứng viên backend.").contains("Spring Boot")
                 .contains("TỪNG câu một").contains("6 câu").contains("15 phút");
     }

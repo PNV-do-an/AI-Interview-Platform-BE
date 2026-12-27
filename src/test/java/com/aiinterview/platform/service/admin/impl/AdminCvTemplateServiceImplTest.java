@@ -70,6 +70,14 @@ class AdminCvTemplateServiceImplTest {
     }
 
     @Test
+    void create_acceptsNewCvLayouts() {
+        for (String layout : List.of("editorial", "sidebar", "executive")) {
+            CvTemplateResponse response = service.create(request(layout, layout, layout));
+            assertThat(response.getLayoutKey()).isEqualTo(layout);
+        }
+    }
+
+    @Test
     void update_changesFieldsButNotId() {
         CvTemplate template = CvTemplate.builder()
                 .id("modern").name("Modern").layoutKey("modern").active(true).sortOrder(20).build();
