@@ -235,12 +235,16 @@ class AvatarInterviewApiIntegrationTest {
 
     @Test
     @DisplayName("05: gửi questionText vào phiên MOCK thì 400, đề bài do BE sinh không đổi được")
-    void testQuestionTextRejectedForOtherModes() throws Exception {
+    void testQuestionTextRejectedForMockMode() throws Exception {
         long mockId = startSession("{\"mode\":\"MOCK\",\"jobId\":" + job.getId() + ",\"questionCount\":3}");
         MvcResult res = turn(mockId, "Câu hỏi do FE đặt", "Trả lời", true, null);
         expect(res, 400, "Chế độ này không nhận câu hỏi từ client");
         assertEquals(0, answerCount(mockId));
+    }
 
+    @Test
+    @DisplayName("05b: gửi questionText vào phiên KNOWLEDGE thì 400, trả lời bình thường vẫn được")
+    void testQuestionTextRejectedForKnowledgeMode() throws Exception {
         long knowledgeId = startSession("{\"mode\":\"KNOWLEDGE\",\"topic\":\"Java Spring Boot\",\"questionCount\":3}");
         expect(turn(knowledgeId, "Câu hỏi do FE đặt", "Trả lời", true, null), 400,
                 "Chế độ này không nhận câu hỏi từ client");
