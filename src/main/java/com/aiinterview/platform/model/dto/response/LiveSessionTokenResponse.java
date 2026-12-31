@@ -27,6 +27,8 @@ public class LiveSessionTokenResponse {
     private String language;
     /** Trần thời lượng buổi phỏng vấn (phút) do cấu hình quyết định. */
     private int maxMinutes;
+    /** Số lần lệch chủ đề tối đa trước khi tự động kết thúc cuộc gọi để tránh tiêu hao token. */
+    private int maxOffTopicStrikes;
     private Instant expiresAt;
     /** Message {@code setup} FE gửi sau khi kết nối: {@code { "setup": <map này> }}. */
     private Map<String, Object> setup;

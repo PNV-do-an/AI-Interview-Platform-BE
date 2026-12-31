@@ -32,6 +32,7 @@ import java.util.Map;
 public class AiLiveReportService {
 
     public static final String RUBRIC_VERSION = "v1-ai-live-2026-12";
+    public static final String OFF_TOPIC_RUBRIC_VERSION = "v1-ai-live-off-topic-2026-12";
     private static final String FEATURE_CODE = "AI_INTERVIEW_EVALUATE";
     private static final List<String> DIMENSIONS =
             List.of("chuyenMon", "duAn", "tuDuy", "truyenDat", "mucKhop");
@@ -42,7 +43,12 @@ public class AiLiveReportService {
     private final ObjectMapper objectMapper;
 
     public Evaluation evaluate(InterviewContext context, String jobTitle, List<InterviewAnswer> answers) {
-        String prompt = buildPrompt(context, jobTitle, answers);
+        return evaluate(context, jobTitle, answers, 0);
+    }
+
+    public Evaluation evaluate(InterviewContext context, String jobTitle, List<InterviewAnswer> answers,
+                               int offTopicCount) {
+        String prompt = buildPrompt(context, jobTitle, answers, Math.max(0, offTopicCount));
         var result = aiExecutionTemplate.execute(FEATURE_CODE, prompt,
                 AiCreditHeaders.currentRequestId(), AiCreditHeaders.currentIdempotencyKey(),
                 new DelegatingAiFeatureHandler<Evaluation>(FEATURE_CODE,
@@ -103,7 +109,8 @@ public class AiLiveReportService {
         }
     }
 
-    private String buildPrompt(InterviewContext context, String jobTitle, List<InterviewAnswer> answers) {
+    String buildPrompt(InterviewContext context, String jobTitle, List<InterviewAnswer> answers,
+                       int offTopicCount) {
         StringBuilder transcript = new StringBuilder();
         int turns = 0;
         for (InterviewAnswer answer : answers) {
@@ -119,6 +126,12 @@ public class AiLiveReportService {
                     .append(truncate(answer.getAnswerText().trim(), MAX_ANSWER_CHARS)).append("\n\n");
             turns++;
         }
+        String offTopicSection = offTopicCount > 0
+                ? ("\nLưu ý về tác phong phỏng vấn:\n"
+                  + "- Ứng viên có %d lượt nói/hỏi lệch khỏi phạm vi phỏng vấn (đã bị lọc khỏi transcript).\n"
+                  + "- Hãy phản ánh sự thiếu tập trung này vào điểm truyền đạt (truyenDat), mức khớp (mucKhop) và nêu rõ trong mục improvements.\n")
+                        .formatted(offTopicCount)
+                : "";
         return """
                 Bạn là chuyên gia tuyển dụng đang chấm một buổi phỏng vấn thoại tiếng Việt.
                 Vị trí: %s
@@ -128,7 +141,7 @@ public class AiLiveReportService {
                 - Kinh nghiệm CV: %s
                 - Yêu cầu công việc: %s
                 - Chủ đề đã đào sâu: %s
-
+                %s
                 Transcript (Q = người phỏng vấn, A = ứng viên):
                 %s
 
@@ -157,6 +170,7 @@ public class AiLiveReportService {
                 join(context.experienceHighlights()),
                 join(context.jobRequirements()),
                 join(context.focusTopics()),
+                offTopicSection,
                 transcript.isEmpty() ? "(chưa có lượt trả lời)" : transcript.toString());
     }
 

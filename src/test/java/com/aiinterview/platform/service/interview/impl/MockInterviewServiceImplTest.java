@@ -9,8 +9,9 @@ import com.aiinterview.platform.model.dto.response.InterviewSeedPlanResponse;
 import com.aiinterview.platform.model.dto.response.InterviewSessionResponse;
 import com.aiinterview.platform.model.dto.response.LiveSessionTokenResponse;
 import com.aiinterview.platform.model.dto.response.QuizQuestionResponse;
+import com.aiinterview.platform.model.entity.InterviewAnswer;
+import com.aiinterview.platform.model.entity.InterviewReport;
 import com.aiinterview.platform.model.entity.InterviewSession;
-import com.aiinterview.platform.model.repository.InterviewAnswerRepository;
 import com.aiinterview.platform.model.entity.JobDescription;
 import com.aiinterview.platform.model.entity.ServicePackage;
 import com.aiinterview.platform.model.entity.User;
@@ -41,11 +42,13 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.nullable;
@@ -354,6 +357,99 @@ class MockInterviewServiceImplTest {
         verify(interviewContextService).systemInstruction(
                 context.capture(), nullable(String.class), nullable(String.class));
         assertThat(context.getValue().maxMinutes()).isEqualTo(5);
+    }
+
+    @Test
+    void finishAiLiveSkipsLlmEvaluationWhenAllAnswersAreOffTopic() {
+        User candidate = candidate();
+        InterviewSession session = InterviewSession.builder()
+                .id(77L)
+                .candidate(candidate)
+                .mode(InterviewMode.AI_LIVE)
+                .topic("Backend Developer")
+                .status(InterviewSessionStatus.IN_PROGRESS)
+                .build();
+        InterviewAnswer off1 = InterviewAnswer.builder()
+                .session(session).questionIndex(0)
+                .question("Hãy giới thiệu kinh nghiệm Java của bạn")
+                .answerText("Hôm nay trời có mưa không?")
+                .build();
+        InterviewAnswer off2 = InterviewAnswer.builder()
+                .session(session).questionIndex(1)
+                .question("Hãy giới thiệu kinh nghiệm Java của bạn")
+                .answerText("Bạn là ai?")
+                .build();
+        when(sessionRepository.findById(77L)).thenReturn(Optional.of(session));
+        when(answerRepository.findBySessionOrderByQuestionIndexAsc(session)).thenReturn(List.of(off1, off2));
+        when(reportRepository.findBySession(session)).thenReturn(Optional.empty());
+        when(interviewContextService.fallback(anyInt())).thenReturn(
+                new InterviewContext("vi-VN", 15, 5, "", List.of(), List.of(), List.of(), List.of(), List.of()));
+        when(reportRepository.save(any(InterviewReport.class))).thenAnswer(inv -> {
+            InterviewReport r = inv.getArgument(0);
+            r.setId(900L);
+            return r;
+        });
+
+        service.finish(candidate, 77L);
+
+        verifyNoInteractions(aiLiveReportService);
+        assertThat(off1.getScore()).isZero();
+        assertThat(off1.getFeedback()).isEqualTo(MockInterviewServiceImpl.OFF_TOPIC_ANSWER_FEEDBACK);
+        assertThat(off2.getScore()).isZero();
+        ArgumentCaptor<InterviewReport> reportCaptor = ArgumentCaptor.forClass(InterviewReport.class);
+        verify(reportRepository).save(reportCaptor.capture());
+        InterviewReport saved = reportCaptor.getValue();
+        assertThat(saved.getOverallScore()).isZero();
+        assertThat(saved.getChuyenMon()).isZero();
+        assertThat(saved.getRubricVersion()).isEqualTo(AiLiveReportService.OFF_TOPIC_RUBRIC_VERSION);
+        assertThat(saved.getImprovements()).contains("2 lượt lệch chủ đề");
+    }
+
+    @Test
+    void finishAiLiveFiltersOffTopicAnswersAndPassesOffTopicCountToEvaluator() {
+        User candidate = candidate();
+        InterviewSession session = InterviewSession.builder()
+                .id(78L)
+                .candidate(candidate)
+                .mode(InterviewMode.AI_LIVE)
+                .topic("Backend Developer")
+                .status(InterviewSessionStatus.IN_PROGRESS)
+                .build();
+        InterviewAnswer valid = InterviewAnswer.builder()
+                .session(session).questionIndex(0)
+                .question("Hãy giới thiệu kinh nghiệm Java của bạn")
+                .answerText("Tôi có 3 năm làm Java Spring Boot và PostgreSQL cho hệ thống thanh toán.")
+                .build();
+        InterviewAnswer off = InterviewAnswer.builder()
+                .session(session).questionIndex(1)
+                .question("Bạn xử lý concurrency thế nào?")
+                .answerText("Kể chuyện cười đi")
+                .build();
+        InterviewContext fallbackCtx = new InterviewContext("vi-VN", 15, 5, "",
+                List.of(), List.of(), List.of(), List.of(), List.of());
+        when(sessionRepository.findById(78L)).thenReturn(Optional.of(session));
+        when(answerRepository.findBySessionOrderByQuestionIndexAsc(session)).thenReturn(List.of(valid, off));
+        when(reportRepository.findBySession(session)).thenReturn(Optional.empty());
+        when(interviewContextService.fallback(anyInt())).thenReturn(fallbackCtx);
+        when(aiLiveReportService.evaluate(eq(fallbackCtx), eq("Backend Developer"), eq(List.of(valid)), eq(1)))
+                .thenReturn(new AiLiveReportService.Evaluation(
+                        80, 75, 78, 60, 72,
+                        "- Nắm chắc Spring Boot",
+                        "- Cần tập trung hơn, tránh hỏi lệch chủ đề",
+                        Map.of(0, new AiLiveReportService.AnswerFeedback(82, "Trả lời rõ ràng"))));
+        when(reportRepository.save(any(InterviewReport.class))).thenAnswer(inv -> {
+            InterviewReport r = inv.getArgument(0);
+            r.setId(901L);
+            return r;
+        });
+
+        service.finish(candidate, 78L);
+
+        verify(aiLiveReportService).evaluate(eq(fallbackCtx), eq("Backend Developer"), eq(List.of(valid)), eq(1));
+        assertThat(off.getScore()).isZero();
+        assertThat(off.getFeedback()).isEqualTo(MockInterviewServiceImpl.OFF_TOPIC_ANSWER_FEEDBACK);
+        assertThat(valid.getScore()).isEqualTo(82);
+        assertThat(valid.getFeedback()).isEqualTo("Trả lời rõ ràng");
     }
 
     private static StartInterviewRequest aiLiveRequest() {

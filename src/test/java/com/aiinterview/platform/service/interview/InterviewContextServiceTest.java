@@ -68,7 +68,9 @@ class InterviewContextServiceTest {
                 .doesNotContain("NVA từ HireMind", "nhà tuyển dụng AI của HireMind")
                 .contains("Ứng viên backend.").contains("Spring Boot")
                 .contains("TỪNG câu một").contains("Không giới hạn số câu hỏi")
-                .contains("15 phút").doesNotContain("6 câu");
+                .contains("15 phút").doesNotContain("6 câu")
+                .contains("GIỚI HẠN PHẠM VI (BẮT BUỘC)")
+                .contains("Nội dung này ngoài phạm vi phỏng vấn");
     }
 
     @Test

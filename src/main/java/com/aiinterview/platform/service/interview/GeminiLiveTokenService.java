@@ -92,6 +92,7 @@ public class GeminiLiveTokenService {
                     .voiceName(aiConfig.getLiveVoice())
                     .language(InterviewContextService.LANGUAGE)
                     .maxMinutes(effectiveMaxMinutes)
+                    .maxOffTopicStrikes(aiConfig.getLiveMaxOffTopicStrikes())
                     .expiresAt(expiresAt)
                     .setup(setup)
                     .build();
@@ -105,13 +106,16 @@ public class GeminiLiveTokenService {
         }
     }
 
-    private Map<String, Object> buildSetup(String model, String systemInstruction) {
+    Map<String, Object> buildSetup(String model, String systemInstruction) {
         Map<String, Object> voiceConfig = Map.of(
                 "voiceConfig", Map.of(
                         "prebuiltVoiceConfig", Map.of("voiceName", aiConfig.getLiveVoice())));
-        Map<String, Object> generationConfig = Map.of(
-                "responseModalities", List.of("AUDIO"),
-                "speechConfig", voiceConfig);
+        Map<String, Object> generationConfig = new LinkedHashMap<>();
+        generationConfig.put("responseModalities", List.of("AUDIO"));
+        generationConfig.put("speechConfig", voiceConfig);
+        if (aiConfig.getLiveMaxOutputTokens() > 0) {
+            generationConfig.put("maxOutputTokens", aiConfig.getLiveMaxOutputTokens());
+        }
 
         Map<String, Object> setup = new LinkedHashMap<>();
         setup.put("model", "models/" + model);

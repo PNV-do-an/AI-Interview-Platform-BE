@@ -44,6 +44,7 @@ import com.aiinterview.platform.service.admin.AiRuntimeSettings;
 import com.aiinterview.platform.service.commerce.ServicePackageEntitlements;
 import com.aiinterview.platform.service.ai.AvatarReportEvaluator;
 import com.aiinterview.platform.service.ai.InterviewAiEngine;
+import com.aiinterview.platform.service.ai.InterviewOffTopicFilter;
 import com.aiinterview.platform.service.ai.credit.AiRateLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -68,6 +69,8 @@ public class MockInterviewServiceImpl implements MockInterviewService {
 
     /** Trần chống nhồi hội thoại: mỗi lượt ghi thêm một dòng interview_answers (spec 012). */
     static final int MAX_AVATAR_TURNS = 40;
+    static final String OFF_TOPIC_ANSWER_FEEDBACK =
+            "Câu trả lời hoặc câu hỏi lệch khỏi phạm vi phỏng vấn tuyển dụng.";
 
     /** Thang chấm decision-support do BE đề xuất và anh Huy duyệt 26/10; đổi thang phải tăng rubricVersion. */
     static final List<String> RUBRIC_DIMENSIONS = List.of("chuyenMon", "duAn", "tuDuy", "truyenDat", "mucKhop");
@@ -485,10 +488,31 @@ public class MockInterviewServiceImpl implements MockInterviewService {
             ensureAvatarReport(session, answers);
             return;
         }
+        List<InterviewAnswer> validAnswers = new ArrayList<>();
+        List<InterviewAnswer> offTopicAnswers = new ArrayList<>();
+        for (InterviewAnswer answer : answers) {
+            if (answer.getAnswerText() == null || answer.getAnswerText().isBlank()) {
+                continue;
+            }
+            if (InterviewOffTopicFilter.check(answer.getAnswerText()).offTopic()) {
+                answer.setScore(0);
+                answer.setFeedback(OFF_TOPIC_ANSWER_FEEDBACK);
+                offTopicAnswers.add(answer);
+            } else {
+                validAnswers.add(answer);
+            }
+        }
+        if (!offTopicAnswers.isEmpty()) {
+            answerRepository.saveAll(offTopicAnswers);
+        }
+        if (validAnswers.isEmpty()) {
+            saveOffTopicZeroReport(session, existing, offTopicAnswers.size());
+            return;
+        }
         try {
             AiLiveReportService.Evaluation evaluation = aiLiveReportService.evaluate(
-                    readContext(session), session.getTopic(), answers);
-            applyAiLiveAnswerFeedback(answers, evaluation.answers());
+                    readContext(session), session.getTopic(), validAnswers, offTopicAnswers.size());
+            applyAiLiveAnswerFeedback(validAnswers, evaluation.answers());
             InterviewReport report = existing != null
                     ? existing
                     : InterviewReport.builder().session(session).build();
@@ -502,13 +526,40 @@ public class MockInterviewServiceImpl implements MockInterviewService {
             report.setImprovements(evaluation.improvements());
             report.setRubricVersion(AiLiveReportService.RUBRIC_VERSION);
             InterviewReport saved = reportRepository.save(report);
-            log.info("AI Live evaluation stored: reportId={}, sessionId={}, overallScore={}",
-                    saved.getId(), sessionId, saved.getOverallScore());
+            log.info("AI Live evaluation stored: reportId={}, sessionId={}, overallScore={}, offTopicCount={}",
+                    saved.getId(), sessionId, saved.getOverallScore(), offTopicAnswers.size());
         } catch (RuntimeException e) {
             log.warn("Không sinh được báo cáo AI cho phiên {} ({}): dùng rubric tất định",
                     sessionId, e.getMessage());
-            ensureAvatarReport(session, answers);
+            ensureAvatarReport(session, validAnswers);
         }
+    }
+
+    /**
+     * Khi toàn bộ lượt trả lời đều lệch chủ đề hoặc rỗng: bỏ qua gọi LLM (0 token)
+     * và lưu báo cáo 0 điểm kèm ghi chú rõ ràng.
+     */
+    private void saveOffTopicZeroReport(InterviewSession session, InterviewReport existing, int offTopicCount) {
+        InterviewReport report = existing != null
+                ? existing
+                : InterviewReport.builder().session(session).build();
+        report.setChuyenMon(0);
+        report.setDuAn(0);
+        report.setTuDuy(0);
+        report.setTruyenDat(0);
+        report.setMucKhop(0);
+        report.setOverallScore(0);
+        report.setStrengths("");
+        String improvements = offTopicCount > 0
+                ? "Buổi phỏng vấn chưa có câu trả lời hợp lệ đúng trọng tâm tuyển dụng (phát hiện "
+                  + offTopicCount
+                  + " lượt lệch chủ đề). Vui lòng tập trung trả lời trực tiếp câu hỏi chuyên môn và kinh nghiệm thực tế ở các phiên sau."
+                : "Buổi phỏng vấn chưa có câu trả lời hợp lệ để đánh giá chuyên môn.";
+        report.setImprovements(improvements);
+        report.setRubricVersion(AiLiveReportService.OFF_TOPIC_RUBRIC_VERSION);
+        InterviewReport saved = reportRepository.save(report);
+        log.info("AI Live off-topic zero report stored without LLM call: reportId={}, sessionId={}, offTopicCount={}",
+                saved.getId(), session.getId(), offTopicCount);
     }
 
     /** Ghi nhận xét từng lượt do AI chấm; index lạ bị bỏ qua, không tạo dòng mới. */

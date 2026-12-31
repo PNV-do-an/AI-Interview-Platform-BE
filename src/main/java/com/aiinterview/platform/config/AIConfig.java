@@ -28,4 +28,6 @@ public class AIConfig {
     private String liveVoice = "Aoede";
     private int liveMaxMinutes = 15;
     private int liveTokenTtlMinutes = 30;
+    private int liveMaxOutputTokens = 300;
+    private int liveMaxOffTopicStrikes = 3;
 }
